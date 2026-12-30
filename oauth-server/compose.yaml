@@ -1,0 +1,19 @@
+services:
+  oauth:
+    image: node:24-alpine
+    command: ["node", "/app/server.mjs"]
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 48
+    restart: unless-stopped
+    ports: ["127.0.0.1:18437:8080"]
+    volumes:
+      - ./server.mjs:/app/server.mjs:ro
+      - ./secrets:/run/secrets:ro
+    logging:
+      options:
+        max-size: 1m
+        max-file: "2"

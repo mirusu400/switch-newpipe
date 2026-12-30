@@ -136,23 +136,11 @@ namespace internal
             return stringName;
         }
 
-        // First look for translated string in current locale
-        try
-        {
-            return currentLocale[pointer].get<std::string>();
-        }
-        catch (...)
-        {
-        }
-
-        // Then look for default locale
-        try
-        {
-            return defaultLocale[pointer].get<std::string>();
-        }
-        catch (...)
-        {
-        }
+        // The default language has no separate currentLocale. A normal
+        // fallback must not create null entries or invoke exception unwinding.
+        for (const auto* locale : {&currentLocale, &defaultLocale})
+            if (locale->contains(pointer) && locale->at(pointer).is_string())
+                return locale->at(pointer).get<std::string>();
 
         // Fallback to returning the string name
         return stringName;

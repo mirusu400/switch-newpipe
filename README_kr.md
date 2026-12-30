@@ -37,7 +37,7 @@ Switch-NewPipe는 단순한 UI 스캐폴드 단계를 넘겼다. 현재 Borealis
 
 - 다운로드
 - 플레이어 내 수동 화질 선택 UI
-- 앱 내부 Google OAuth / WebView 로그인
+- WebView 로그인
 - browse 기반 채널 홈 / 탭 구조
 - 댓글 / 재생목록 전체 pagination
 
@@ -46,14 +46,28 @@ Switch-NewPipe는 단순한 UI 스캐폴드 단계를 넘겼다. 현재 Borealis
 ### 홈 / 검색
 
 - placeholder fixture가 아니라 실제 YouTube 데이터 사용
-- `추천`, `라이브`, `음악`, `게임` 홈 카테고리 제공
+- 사이드바에서 추천, 구독 추천, 라이브, 음악, 게임을 선택하고 상단에서 계정을 확인한다.
 - 실제 YouTube 응답 기반 검색
 - 목록 화면에서 `A`로 즉시 재생
 - `Y`로 상세 화면 진입
 
 ### 로그인 / 구독
 
-현재 로그인은 앱 내부 OAuth가 아니라 외부에서 가져온 YouTube / Google 쿠키를 import하는 방식이다.
+구독 탭에서 L은 Google QR 로그인, R은 기존 쿠키 관리다. TV 로그인 시 상단에 YouTube 채널 이름과 프로필 사진이 표시된다. 추천은 구독 채널을 관련도순으로 번갈아 보여 주며 구독 추천은 최신순으로 정렬한다. 라이브는 이 중 방송 중인 영상만 표시한다. 음악과 게임은 공개 검색 결과를 사용한다.
+
+세 탭에서 구독 채널 6개의 최근 업로드를 채널당 최대 6개씩 확인하고 결과를 2분간 공유한다. X로 다음 채널 묶음을 확인한다. 일부 방송은 누락될 수 있다. 이 추천은 기기에서 구성하며 TV 로그인 없이 쿠키만 있을 때는 YouTube 홈 피드를 먼저 시도한다.
+
+인증 서버 주소가 포함된 빌드는 설정 파일 없이 3번부터 진행한다. 기기 인증과 토큰 갱신 요청은 화면에 표시된 서버를 거치며 채널 목록은 기기에서 YouTube로 직접 요청한다. [배포 설정](oauth-server/README.md)을 참고한다.
+
+1. 독립 빌드나 개인 설정을 쓰려면 Google Cloud에서 YouTube Data API v3를 활성화하고 동의 화면을 설정한다. 테스트 상태라면 사용할 계정을 테스트 사용자에 추가한다.
+2. [TV 및 제한된 입력 기기용 OAuth 클라이언트](https://developers.google.com/identity/protocols/oauth2/limited-input-device)를 만들고 다운로드한 JSON을 `sdmc:/switch/switch_newpipe_google.json`에 저장한다. 루트 또는 `installed` 아래에 `client_id`와 `client_secret`이 필요하다.
+3. 구독 탭에서 L을 누르고 휴대폰으로 QR을 스캔한 뒤 화면의 코드를 입력해 읽기 권한을 승인한다. 대기 중 L을 다시 누르거나 다른 탭으로 이동하면 취소한다.
+4. A로 채널 영상을 열고 X로 첫 페이지를 다시 불러온다. 채널 사진이 로드되기 전이나 실패한 경우에는 첫 글자를 표시한다.
+5. 상단 계정 버튼이나 구독 탭의 L로 계정 목록을 연다. QR로 계정 추가를 선택하거나 저장한 채널 이름을 선택해 전환한다. 게스트(쿠키 로그인 시 YouTube)를 선택하면 TV 계정을 지우지 않고 비활성화한다. 현재 계정 삭제는 선택한 TV 계정만 지운다.
+
+기기에 YouTube 채널 ID와 이름도 저장한다. 시청 기록과 즐겨찾기, 설정은 계정 간에 공유한다.
+
+`sdmc:/switch/switch_newpipe_google_session.json`에는 독립 모드에서 평문 갱신 토큰이, 서버 모드에서는 재사용할 수 있는 암호화된 값이 저장된다. 설정과 세션 파일을 공유하지 않는다. 권한 자체를 취소하려면 Google 계정의 연결된 앱에서 삭제한다.
 
 - 기본 인증 import 파일:
   - `sdmc:/switch/switch_newpipe_auth.txt`
@@ -65,7 +79,7 @@ Switch-NewPipe는 단순한 UI 스캐폴드 단계를 넘겼다. 현재 Borealis
   - `sdmc:/switch/switch_newpipe_session.json`
 - `구독` 탭에서 `RB`로 세션 관리
 - `X`로 구독 피드 새로고침
-- 로그인 세션이 있으면 홈 `추천`은 개인화 피드를 먼저 시도
+- 쿠키만 있으면 홈 `추천`은 개인화 피드를 먼저 시도
 
 ### 라이브러리
 

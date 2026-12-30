@@ -66,7 +66,8 @@ private:
     SearchResults fetch_search_results(
         const std::string& query,
         size_t limit,
-        bool allow_short_videos) const;
+        bool allow_short_videos,
+        bool compact_home = false) const;
     void cache_stream_details(const std::vector<StreamItem>& items) const;
     void cache_stream_detail(const StreamDetail& detail) const;
     void invalidate_auth_caches();

@@ -28,6 +28,14 @@ void init_log() {
     }
 
     g_log_file = std::fopen(log_path(), "w");
+#ifdef __SWITCH__
+    // Ryujinx can hold an exclusive file handle for another running instance.
+    for (int slot = 2; !g_log_file && slot <= 4; ++slot) {
+        char path[64];
+        std::snprintf(path, sizeof(path), "sdmc:/switch/switch_newpipe_%d.log", slot);
+        g_log_file = std::fopen(path, "w");
+    }
+#endif
     if (!g_log_file) {
         return;
     }

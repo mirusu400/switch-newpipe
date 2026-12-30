@@ -1,7 +1,9 @@
 #pragma once
 
-#include <atomic>
+#include <chrono>
+#include <memory>
 #include <vector>
+#include <unordered_map>
 
 #include <borealis.hpp>
 
@@ -12,31 +14,45 @@
 
 class HomeTab : public AttachedView {
 public:
-    HomeTab();
+    explicit HomeTab(std::string category = "recommended");
 
     void onCreate() override;
+    void draw(NVGcontext* vg, float x, float y, float w, float h,
+              brls::Style style, brls::FrameContext* ctx) override;
+    brls::View* hitTest(brls::Point point) override;
+    brls::View* getDefaultFocus() override;
+    void showChannel(newpipe::HomeFeed feed);
+    void onShow() override;
+    void onHide() override;
 
     static brls::View* create() { return new HomeTab(); }
 
 private:
-    void loadHome();
-    void scheduleLoadHome(long delay_ms);
+    void scheduleLoadHome(long delay_ms, bool refresh = false);
+    void displayFeed(newpipe::HomeFeed feed);
+    void cancelLoad();
     void buildGrid();
-    void cycleKiosk();
     bool allowInitialInput() const;
     void playStream(const newpipe::StreamItem& item);
     void openStream(const newpipe::StreamItem& item);
 
     BRLS_BIND(brls::Label, statusLabel, "home/status");
-    BRLS_BIND(brls::ProgressSpinner, spinner, "home/spinner");
     BRLS_BIND(brls::ScrollingFrame, scrollFrame, "home/scroll");
     BRLS_BIND(brls::Box, gridBox, "home/grid");
 
     newpipe::YouTubeCatalogService service_;
-    std::vector<newpipe::Kiosk> kiosks_;
+    const std::string category_;
     std::vector<newpipe::StreamItem> items_;
-    size_t kioskIndex_ = 0;
-    bool initialLoadCompleted_ = false;
-    int initialLoadAttempts_ = 0;
-    std::atomic<bool> interactionReady_{false};
+    std::string displayedFeed_;
+    using Clock = std::chrono::steady_clock;
+    struct CachedFeed {
+        newpipe::HomeFeed feed;
+        Clock::time_point expires;
+        bool hideShorts;
+    };
+    std::unordered_map<std::string, CachedFeed> cachedFeeds_;
+    std::shared_ptr<int> scheduledLoad_;
+    std::string pendingId_;
+    std::string loadingText_;
+    std::chrono::steady_clock::time_point readyAt_;
 };

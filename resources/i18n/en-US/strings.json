@@ -9,6 +9,23 @@
     "info_body": "Switch-NewPipe\nVersion: {}\n\nReal YouTube home, search, subscriptions, related feeds, channel navigation, and on-device playback are connected.\nYou can change playback quality, startup tab, default home category, short-video filtering, and language in Settings.",
     "playback_failed": "Playback failed: {}"
   },
+  "topbar": {
+    "account_recommended": "Recommended from subscriptions · X Next channels",
+    "account_picks": "Latest from subscriptions · X Next channels",
+    "account_live": "Live from subscriptions · X Next channels",
+    "no_live": "No live streams in this group · X Next channels",
+    "no_videos": "No videos in this group · X Next channels",
+    "sign_in": "Sign in with Google TV in Subscriptions",
+    "guest": "Guest",
+    "google": "Google · Subscriptions",
+    "cookie": "YouTube",
+    "both": "Google + YouTube",
+    "personal": "For you",
+    "general": "General recommendations",
+    "picks": "Subscription picks",
+    "picks_title": "Recent videos from your subscriptions",
+    "channels": "‹  Channels"
+  },
   "hints": {
     "ok": "OK",
     "cancel": "Cancel",
@@ -32,6 +49,7 @@
     "count_with_title": "{} • {} items"
   },
   "home": {
+    "loading_category": "Loading {}…",
     "category_action": "Category",
     "preparing": "Preparing home feed",
     "no_kiosk": "No kiosk available",
@@ -45,6 +63,28 @@
     "no_results": "No results for \"{}\"",
     "results_count": "\"{}\" • {} items"
   },
+  "google": {
+    "add": "+  Add account with QR",
+    "account": "Account {}",
+    "accounts": "TV accounts",
+    "action": "Google QR",
+    "service": "Sign-in tokens pass through {}. Your channel list loads directly from YouTube.",
+    "logout_prompt": "Remove the current TV account from this Switch? Other accounts and cookies will be kept.",
+    "logout": "Remove current account",
+    "loading": "Connecting to Google…",
+    "videos_loading": "Loading videos…",
+    "scan": "Scan with your phone and enter the code below. Press L to cancel.",
+    "channels": "Google · Subscribed channels",
+    "controls": "A  Channel videos     X  First page     L  Accounts",
+    "empty": "No subscriptions. Press L to switch accounts.",
+    "more": "Next page",
+    "network": "Could not reach Google. Check your connection and system clock.",
+    "setup": "Check the Google TV OAuth client file on your SD card.\nsdmc:/switch/switch_newpipe_google.json",
+    "expired": "Authorization expired. Press L to add your account again.",
+    "denied": "Access denied. Press L to retry.",
+    "storage": "Could not update the login file. Check the SD card.",
+    "api": "Could not load channels. Check YouTube Data API v3 and quota. Press X to retry."
+  },
   "subscriptions": {
     "session_action": "Session",
     "session_load_failed": "Session load failed",
@@ -55,7 +95,7 @@
     "session_prefix": "Session: {}",
     "controls": "A Play • Y Info • X Refresh • RB Session",
     "signed_out_title": "Login session required",
-    "signed_out_body": "Press RB to open session management, then import an auth file or paste cookies directly.\n\nDefault import path:\n{}\n\nSupported formats:\nCookie header\nJSON {{\"cookie_header\":\"...\"}}\nNetscape cookies.txt",
+    "signed_out_body": "L  Sign in with Google QR\nUse your phone to authorize access to subscribed channels.\n\nR  Sign in with cookies\nPaste cookies or import a file from\n{}",
     "session_dialog": {
       "saved": "A login session is already stored.\n\nSession source: {}",
       "signed_out": "No login session is stored.\n\nDefault auth file path:\n{}",

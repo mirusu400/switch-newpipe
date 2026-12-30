@@ -1,4 +1,5 @@
 #include "activity/comment_feed_activity.hpp"
+#include "activity/main_activity.hpp"
 #include "activity/stream_detail_activity.hpp"
 
 #include "activity/stream_feed_activity.hpp"
@@ -147,7 +148,7 @@ void StreamDetailActivity::playStream() {
 }
 
 void StreamDetailActivity::openChannelFeed() {
-    const auto feed = this->service_.get_channel_feed(this->item_);
+    auto feed = this->service_.get_channel_feed(this->item_);
     if (!feed.has_value()) {
         brls::Application::notify(
             this->service_.error_message().empty() ? newpipe::tr("detail/channel_load_failed")
@@ -155,7 +156,9 @@ void StreamDetailActivity::openChannelFeed() {
         return;
     }
 
-    brls::Application::pushActivity(new StreamFeedActivity(feed->kiosk.title, feed->items));
+    // Keep the detail screen underneath so Back returns to it.
+    if (!item_.channel_name.empty()) feed->kiosk.title = item_.channel_name;
+    brls::Application::pushActivity(new MainActivity(std::move(*feed)));
 }
 
 void StreamDetailActivity::openRelatedFeed() {

@@ -61,7 +61,11 @@ AutoTabFrame::AutoTabFrame() {
 
     // this only works with "sidebarPosition == left"
     // and It must be set before you set the sidebarPosition
-    this->registerFloatXMLAttribute("sidebarWidth", [this](float value) { this->sidebarWidth = value; });
+    this->registerFloatXMLAttribute("sidebarWidth", [this](float value) {
+        sidebarWidth = value;
+        // sidebarPosition may have already applied the default width.
+        if (!isHorizontal) sidebar->setWidth(value);
+    });
 
     this->registerFloatXMLAttribute("tabFontSize", [this](float value) { this->setFontSize(value); });
 
@@ -585,6 +589,7 @@ const std::string autoSidebarItemXML = R"xml(
             <brls:Label
                 wireframe="false"
                 id="autoSidebar/item_label"
+                singleLine="true"
                 width="auto"
                 height="auto"
                 fontSize="22"
@@ -938,6 +943,7 @@ void AutoSidebarItem::setHorizontalMode(bool value) {
         }
     } else {
         this->setAxis(brls::Axis::ROW);
+        if (this->tabStyle == AutoTabBarStyle::INLINE) this->setHeight(54);
         if (this->tabStyle == AutoTabBarStyle::ACCENT) {
             this->accent->setSize(brls::Size(4, View::AUTO));
             this->accent->setMarginTop(9);

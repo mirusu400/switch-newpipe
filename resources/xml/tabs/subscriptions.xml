@@ -6,14 +6,15 @@
     paddingLeft="20"
     paddingRight="20">
 
-    <brls:Label
-        id="subscriptions/status"
-        width="auto"
-        height="auto"
-        text="로그인 필요"
-        fontSize="20"
-        textColor="#FFFFFF"
-        marginBottom="8" />
+    <brls:Box axis="row" width="auto" height="36" alignItems="center" marginBottom="6">
+        <brls:Box id="subscriptions/back" axis="row" height="34" paddingLeft="14" paddingRight="14"
+            alignItems="center" marginRight="14" cornerRadius="17" backgroundColor="#393D46"
+            visibility="gone" focusable="true">
+            <brls:Label text="@i18n/topbar/channels" fontSize="16" textColor="#FFFFFF" />
+        </brls:Box>
+        <brls:Label id="subscriptions/status" width="auto" height="auto" grow="1"
+            singleLine="true" fontSize="20" textColor="#FFFFFF" />
+    </brls:Box>
 
     <brls:Label
         id="subscriptions/body"
@@ -24,12 +25,6 @@
         fontSize="18"
         textColor="#D0D0D0"
         marginBottom="12" />
-
-    <brls:ProgressSpinner
-        id="subscriptions/spinner"
-        width="auto"
-        height="80"
-        visibility="gone" />
 
     <brls:ScrollingFrame
         id="subscriptions/scroll"

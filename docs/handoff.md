@@ -210,7 +210,7 @@ GitHub issue #3 / #4 대응. 둘 다 UI 레이어 버그다.
 
 ## 현재 남아 있는 제한
 
-- 로그인은 외부 쿠키 import 방식이라 앱 내부 OAuth / WebView는 없다
+- 구독 탭에서 L로 Google 기기 인증, R로 쿠키 관리. 개인 JSON으로 Ryujinx에서 승인과 구독 조회를 확인했다. 공개 배포는 [인증 서버](../oauth-server/README.md)의 HTTPS 주소를 릴리스 변수로 지정한 후 개인 JSON이 없는 실기에서 검증해야 한다.
 - 채널 피드는 아직 RSS 기반이다
 - 다운로드는 아직 없다
 - 좌우 seek는 비활성화 상태다

@@ -6,6 +6,11 @@
             axis="column"
             width="100%"
             height="100%">
+        <brls:Box id="main/header" axis="row" width="100%" height="68"
+                backgroundColor="#15171B" alignItems="center" paddingLeft="22" paddingRight="22">
+            <brls:Box width="6" height="24" cornerRadius="3" backgroundColor="#FF534D" marginRight="10" />
+            <brls:Label text="Switch-NewPipe" fontSize="20" textColor="#FFFFFF" marginRight="32" />
+        </brls:Box>
         <AutoTabFrame
                 id="main/tabs"
                 grow="1"
@@ -13,43 +18,63 @@
                 tabItemActiveTextColor="@theme/color/newpipe"
                 defaultTab="0"
                 sidebarPosition="left"
-                sidebarWidth="160">
+                sidebarWidth="238">
 
-            <Tab
-                    label="@i18n/app/home"
-                    fontSize="18"
+            <Tab style="inline"
+                    label="@i18n/settings/home_kiosk/options/recommended"
+                    fontSize="17"
                     icon="@res/svg/home.svg"
                     iconActivate="@res/svg/home_active.svg">
                 <HomeTab/>
             </Tab>
 
-            <Tab
+            <Tab style="inline"
                     label="@i18n/app/search"
-                    fontSize="18"
+                    fontSize="17"
                     icon="@res/svg/search.svg"
                     iconActivate="@res/svg/search_active.svg">
                 <SearchTab/>
             </Tab>
 
-            <Tab
+            <Tab style="inline"
                     label="@i18n/app/subscriptions"
-                    fontSize="18"
+                    fontSize="17"
                     icon="@res/svg/subscriptions.svg"
                     iconActivate="@res/svg/subscriptions_active.svg">
                 <SubscriptionsTab/>
             </Tab>
 
-            <Tab
+            <Tab style="inline" label="@i18n/topbar/picks" fontSize="17"
+                    icon="@res/svg/picks.svg" iconActivate="@res/svg/picks_active.svg">
+                <PicksTab/>
+            </Tab>
+
+            <Tab style="inline" label="@i18n/settings/home_kiosk/options/live" fontSize="17"
+                    icon="@res/svg/live.svg" iconActivate="@res/svg/live_active.svg">
+                <LiveTab/>
+            </Tab>
+
+            <Tab style="inline" label="@i18n/settings/home_kiosk/options/music" fontSize="17"
+                    icon="@res/svg/music.svg" iconActivate="@res/svg/music_active.svg">
+                <MusicTab/>
+            </Tab>
+
+            <Tab style="inline" label="@i18n/settings/home_kiosk/options/gaming" fontSize="17"
+                    icon="@res/svg/gaming.svg" iconActivate="@res/svg/gaming_active.svg">
+                <GamingTab/>
+            </Tab>
+
+            <Tab style="inline"
                     label="@i18n/app/library"
-                    fontSize="18"
+                    fontSize="17"
                     icon="@res/svg/library.svg"
                     iconActivate="@res/svg/library_active.svg">
                 <LibraryTab/>
             </Tab>
 
-            <Tab
+            <Tab style="inline"
                     label="@i18n/app/settings"
-                    fontSize="18"
+                    fontSize="17"
                     icon="@res/svg/settings.svg"
                     iconActivate="@res/svg/settings_active.svg">
                 <SettingsTab/>

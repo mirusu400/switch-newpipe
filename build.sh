@@ -116,6 +116,7 @@ fi
 ensure_cmake_build_dir_matches_source "$BUILD_DIR" "$PWD"
 
 docker run --rm \
+  -e NEWPIPE_OAUTH_ORIGIN \
   "${DOCKER_PORTLIBS_ARGS[@]}" \
   -v "$PWD:/work" \
   -w /work \

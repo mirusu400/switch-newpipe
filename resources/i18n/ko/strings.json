@@ -9,6 +9,23 @@
     "info_body": "Switch-NewPipe\n버전: {}\n\n실제 YouTube 홈, 검색, 구독, 연관 피드, 채널 탐색과 실기 재생 경로가 연결되어 있습니다.\n설정에서 재생 품질, 시작 탭, 기본 홈 카테고리, 짧은 영상 필터, 언어를 바꿀 수 있습니다.",
     "playback_failed": "재생 실패: {}"
   },
+  "topbar": {
+    "account_recommended": "구독 기반 추천 · X 다음 채널",
+    "account_picks": "구독 최신 영상 · X 다음 채널",
+    "account_live": "구독 채널 실시간 방송 · X 다음 채널",
+    "no_live": "이 채널 묶음에는 방송 중인 영상이 없습니다 · X 다음 채널",
+    "no_videos": "표시할 구독 영상이 없습니다 · X 다음 채널",
+    "sign_in": "구독 탭에서 Google TV 로그인을 해 주세요",
+    "guest": "게스트",
+    "google": "Google · 구독",
+    "cookie": "YouTube",
+    "both": "Google + YouTube",
+    "personal": "내 맞춤 추천",
+    "general": "일반 추천 동영상",
+    "picks": "구독 추천",
+    "picks_title": "구독 채널의 최신 동영상",
+    "channels": "‹  채널 목록"
+  },
   "hints": {
     "ok": "확인",
     "cancel": "취소",
@@ -32,6 +49,7 @@
     "count_with_title": "{} • {}개"
   },
   "home": {
+    "loading_category": "{} 불러오는 중…",
     "category_action": "카테고리",
     "preparing": "홈 피드를 준비 중입니다",
     "no_kiosk": "표시할 kiosk가 없습니다",
@@ -45,6 +63,28 @@
     "no_results": "\"{}\" 결과 없음",
     "results_count": "\"{}\" • {}개"
   },
+  "google": {
+    "add": "＋  QR로 계정 추가",
+    "account": "계정 {}",
+    "accounts": "TV 계정 관리",
+    "action": "Google QR",
+    "service": "인증 토큰은 {} 서버를 거칩니다. 채널 목록은 YouTube에서 직접 가져옵니다.",
+    "logout_prompt": "현재 TV 계정을 이 기기에서 삭제할까요? 다른 계정과 쿠키 로그인은 유지됩니다.",
+    "logout": "현재 계정 삭제",
+    "loading": "Google에 연결 중…",
+    "videos_loading": "영상 불러오는 중…",
+    "scan": "휴대폰으로 QR을 스캔하고 아래 코드를 입력하세요. L로 취소합니다.",
+    "channels": "Google · 구독 채널",
+    "controls": "A  채널 영상     X  첫 페이지     L  계정 관리",
+    "empty": "구독한 채널이 없습니다. L로 계정을 전환하세요.",
+    "more": "다음 페이지",
+    "network": "Google 연결 실패. 인터넷 연결과 본체 시각을 확인하세요.",
+    "setup": "SD 카드의 Google TV OAuth 클라이언트 설정을 확인하세요.\nsdmc:/switch/switch_newpipe_google.json",
+    "expired": "인증이 만료됐습니다. L로 계정 관리에서 다시 로그인하세요.",
+    "denied": "승인이 거부됐습니다. L로 다시 시도하세요.",
+    "storage": "로그인 파일을 변경하지 못했습니다. SD 카드를 확인하세요.",
+    "api": "구독 조회 실패. YouTube Data API v3 설정과 할당량을 확인한 뒤 X로 다시 시도하세요."
+  },
   "subscriptions": {
     "session_action": "세션",
     "session_load_failed": "세션 로드 실패",
@@ -55,7 +95,7 @@
     "session_prefix": "세션: {}",
     "controls": "A 재생 • Y 정보 • X 새로고침 • RB 세션",
     "signed_out_title": "로그인 세션 필요",
-    "signed_out_body": "RB로 세션 관리 화면을 열고 인증 파일을 불러오거나 쿠키를 직접 입력하세요.\n\n기본 import 경로:\n{}\n\n지원 형식:\nCookie header\nJSON {{\"cookie_header\":\"...\"}}\nNetscape cookies.txt",
+    "signed_out_body": "L  Google QR 로그인\n휴대폰에서 인증 코드를 입력하고 구독 채널을 불러옵니다.\n\nR  쿠키 로그인\n쿠키를 직접 입력하거나 아래 파일을 불러오세요.\n{}",
     "session_dialog": {
       "saved": "저장된 로그인 세션이 있습니다.\n\n세션 소스: {}",
       "signed_out": "로그인 세션이 없습니다.\n\n기본 인증 파일 경로:\n{}",

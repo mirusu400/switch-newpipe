@@ -15,12 +15,6 @@
         textColor="#EAEAEA"
         marginBottom="12" />
 
-    <brls:ProgressSpinner
-        id="home/spinner"
-        width="auto"
-        height="80"
-        visibility="gone" />
-
     <brls:ScrollingFrame
         id="home/scroll"
         width="auto"

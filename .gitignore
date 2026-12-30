@@ -48,6 +48,14 @@ vcpkg_installed/
 # Reference repos (large, external)
 reference/
 
+# Local OAuth credentials and account state
+client_secret*.json
+oauth-server/.env*
+oauth-server/secrets/
+switch_newpipe_google*.json
+switch_newpipe_session.json
+switch_newpipe_auth.txt
+
 # OS
 .DS_Store
 Thumbs.db

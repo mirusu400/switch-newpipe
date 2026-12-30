@@ -28,7 +28,7 @@
 
 ## What You Can Do
 
-- Browse **Home**, **Search**, **Subscriptions**, **Library**, and **Settings**
+- Choose Recommended, Search, Subscriptions, Subscription picks, Live, Music, Gaming, Library or Settings in the sidebar.
 - Watch YouTube up to **1080p** in docked mode (**720p** handheld) — HLS streaming, no throttle
 - Search for any video and play it immediately
 - Log in with cookies to see your subscriptions and personalized recommendations
@@ -62,7 +62,46 @@ been downloaded; the OSD progress bar shows that range and the reachable limit.
 
 ## Login (Optional)
 
-Switch-NewPipe uses cookie import for YouTube login. No OAuth or Google sign-in required.
+### Google QR for subscribed channels
+
+If your build shows an authentication service address on the QR screen, no
+Google Cloud setup is required. That service processes device and token
+requests. The Switch requests channel data directly from YouTube.
+See [release configuration](oauth-server/README.md) for maintainers.
+
+For a standalone build or a personal override, follow these steps.
+
+Enable YouTube Data API v3 in Google Cloud, configure the consent screen and
+add your account as a test user if required. Create a [TVs and Limited Input Devices OAuth client](https://developers.google.com/identity/protocols/oauth2/limited-input-device).
+Save its downloaded JSON as `sdmc:/switch/switch_newpipe_google.json`.
+The app reads `client_id` and `client_secret` at the root or under `installed`.
+
+Open Subscriptions and press L. Scan the QR on a phone, enter the displayed
+code and approve read-only access. Press L again to cancel. Select a channel
+with A for recent videos. X returns to the first page. Google takes priority
+on this tab while a TV account is active.
+
+Select the header account or press L in Subscriptions to open TV accounts.
+Choose Add account with QR to link another channel, select a saved name to
+switch, or select Guest (YouTube if cookies are active) to keep the accounts
+without using them. Remove current account deletes only the selected TV
+session. The device stores channel IDs and names alongside credentials.
+History, favorites and settings are shared across accounts.
+
+The header shows your YouTube channel name and picture or Guest. With TV sign-in,
+Recommended alternates between subscribed channels in relevance order.
+Subscription picks sorts their recent uploads by date. Live shows active
+broadcasts found in the same group. Press X in these three tabs to browse
+the next six channels. The app checks six recent uploads per channel and
+reuses results for two minutes, so some streams may be missing. These
+recommendations are generated locally. Music and Gaming use public results.
+
+The SD card stores a reusable credential in
+`sdmc:/switch/switch_newpipe_google_session.json`. It is a plain refresh token
+in standalone mode and an encrypted handle in service mode. Keep it private.
+Remove access in your Google Account to revoke the grant.
+
+### Cookie login for the video feed and personalized Home
 
 **How to set up:**
 

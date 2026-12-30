@@ -23,7 +23,16 @@ namespace {
 
 using nlohmann::json;
 
-constexpr const char* kPlayerApiUrl = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+// Only the playback resolver uses this projection. The catalog still needs
+// videoDetails and metadata for the separate detail screen.
+constexpr const char* kPlayerApiUrl =
+    "https://www.youtube.com/youtubei/v1/player?prettyPrint=false&fields="
+    "playabilityStatus(status,reason),streamingData("
+    "formats(itag,url,mimeType,height,qualityLabel),"
+    "adaptiveFormats(itag,url,mimeType,height,bitrate),dashManifestUrl,hlsManifestUrl)";
+constexpr const char* kHlsPlayerApiUrl =
+    "https://www.youtube.com/youtubei/v1/player?prettyPrint=false&fields="
+    "playabilityStatus(status,reason),streamingData(hlsManifestUrl)";
 constexpr const char* kAndroidUserAgent =
     "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip";
 #ifdef __SWITCH__
@@ -313,7 +322,9 @@ std::optional<json> fetch_player_response(
         {"racyCheckOk", true},
         {"context", {{"client", client_payload}}},
     };
-    const auto response_body = client->post(kPlayerApiUrl, payload.dump(), headers);
+    const bool hls_only = get_string(client_payload, "clientName") == "VISIONOS";
+    const auto response_body = client->post(hls_only ? kHlsPlayerApiUrl : kPlayerApiUrl,
+                                            payload.dump(), headers);
     if (!response_body.has_value() || response_body->empty()) {
         error_message = "YouTube player API request failed";
         return std::nullopt;

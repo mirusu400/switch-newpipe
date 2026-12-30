@@ -7,173 +7,191 @@
 #include "newpipe/playback_helper.hpp"
 #include "newpipe/runtime.hpp"
 #include "newpipe/settings_store.hpp"
-#include "view/stream_card.hpp"
+#include "view/video_grid.hpp"
 #include "view/tab_focus.hpp"
 
-namespace {
-constexpr size_t kGridColumns = 4;
+
+#include "newpipe/google_device.hpp"
+
+HomeTab::HomeTab(std::string category) : category_(std::move(category)) {
+    this->inflateFromXMLRes("xml/tabs/home.xml");
+    statusLabel->setText(newpipe::tr("home/preparing"));
+    readyAt_ = Clock::now() + std::chrono::milliseconds(700);
 }
 
-HomeTab::HomeTab() : service_() {
-    this->inflateFromXMLRes("xml/tabs/home.xml");
-    newpipe::log_line("home: construct");
+void HomeTab::onShow() {
+    scheduleLoadHome(180);
+}
 
-    kiosks_ = service_.list_kiosks();
-    newpipe::logf("home: kiosks=%zu", kiosks_.size());
-    const newpipe::AppSettings settings = newpipe::SettingsStore::instance().settings();
-    for (size_t i = 0; i < kiosks_.size(); i++) {
-        if (kiosks_[i].id == settings.home_kiosk) {
-            kioskIndex_ = i;
-            break;
-        }
-    }
-
-    if (statusLabel) {
-        statusLabel->setText(newpipe::tr("home/preparing"));
-    }
-    brls::delay(700, [this]() {
-        interactionReady_.store(true);
-        newpipe::log_line("home: interaction ready");
-    });
-    scheduleLoadHome(250);
+void HomeTab::onHide() {
+    cancelLoad();
 }
 
 void HomeTab::onCreate() {
     // Tab actions are mirrored on the sidebar item so they stay usable while the
     // sidebar holds focus, and when the feed is empty and nothing here is focusable.
     this->registerTabAction(newpipe::tr("common/refresh"), brls::ControllerButton::BUTTON_X, [this](brls::View*) {
-        loadHome();
-        return true;
-    });
-    this->registerTabAction(newpipe::tr("home/category_action"), brls::ControllerButton::BUTTON_Y, [this](brls::View*) {
-        cycleKiosk();
+        scheduleLoadHome(0, true);
         return true;
     });
 }
 
-void HomeTab::loadHome() {
-    newpipe::logf("home: loadHome index=%zu", kioskIndex_);
-    if (!initialLoadCompleted_) {
-        initialLoadAttempts_++;
-    }
-    if (spinner) {
-        spinner->setVisibility(brls::Visibility::VISIBLE);
-    }
+void HomeTab::cancelLoad() {
+    scheduledLoad_.reset();
+    pendingId_.clear();
+    loadingText_.clear();
+}
 
-    if (!service_.is_loaded()) {
-        if (statusLabel) {
-            statusLabel->setText(newpipe::tr("common/service_init_failed", service_.error_message()));
-        }
-        if (spinner) {
-            spinner->setVisibility(brls::Visibility::GONE);
-        }
+void HomeTab::scheduleLoadHome(long delay_ms, bool refresh) {
+    const auto& id = category_;
+    if (id == pendingId_) return;
+    cancelLoad();
+    const bool hideShorts = newpipe::SettingsStore::instance().settings().hide_short_videos;
+    auto account = std::make_shared<newpipe::GoogleDevice>();
+    const bool linked = (id == "recommended" || id == "picks" || id == "live")
+        && account->configure() && account->restore();
+    const bool personalized = linked || (id == "recommended" && service_.has_auth_session());
+    if (!linked) account.reset();
+    if (id == "recommended" || id == "picks" || id == "live") {
+        newpipe::release_grid_focus(this, gridBox);
+        items_.clear();
+        gridBox->clearViews();
+        displayedFeed_.clear();
+        statusLabel->setText("");
+    }
+    if (id == "picks" && !linked) {
+        statusLabel->setText(newpipe::tr("topbar/sign_in"));
+        return;
+    }
+    const auto it = cachedFeeds_.find(id);
+    if (!refresh && !personalized && it != cachedFeeds_.end() &&
+        it->second.hideShorts == hideShorts && Clock::now() < it->second.expires) {
+        newpipe::logf("home: cache hit id=%s", id.c_str());
         return;
     }
 
-    if (kiosks_.empty()) {
-        if (statusLabel) {
-            statusLabel->setText(newpipe::tr("home/no_kiosk"));
-        }
-        if (spinner) {
-            spinner->setVisibility(brls::Visibility::GONE);
-        }
-        return;
-    }
+    pendingId_ = id;
+    loadingText_ = newpipe::tr("home/loading_category", newpipe::tr(id == "picks" ? "topbar/picks" : "settings/home_kiosk/options/" + id));
+    newpipe::release_grid_focus(this, gridBox);
+    scheduledLoad_ = std::make_shared<int>(0);
+    std::weak_ptr<int> pending = scheduledLoad_;
+    // Discard superseded category changes before they start network work.
+    brls::delay(delay_ms, [this, pending, id, hideShorts, personalized, account, refresh]() {
+        if (pending.expired()) return;
+        newpipe::logf("home: request id=%s", id.c_str());
+        brls::async([this, pending, id, hideShorts, personalized, account, refresh]() {
+            if (pending.expired()) return;
+            const auto start = Clock::now();
+            // A catalog owns mutable caches. Do not share them with the UI or another job.
+            auto feed = account ? account->feed(id, refresh, hideShorts, pending)
+                                : newpipe::YouTubeCatalogService().get_home_feed(id);
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+            newpipe::logf("home: request done id=%s ms=%lld ok=%d", id.c_str(),
+                          static_cast<long long>(ms), int(feed.has_value()));
+            brls::sync([this, pending, id, hideShorts, personalized, feed = std::move(feed)]() mutable {
+                if (pending.expired()) return;
+                cancelLoad();
+                if (!feed) {
+                    if (items_.empty()) statusLabel->setText(newpipe::tr("home/load_failed"));
+                    else brls::Application::notify(newpipe::tr("home/load_failed"));
+                    return;
+                }
+                // Never reuse a signed-in recommendation feed across account changes.
+                if (!personalized && feed->kiosk.id == id)
+                    cachedFeeds_[id] = {*feed, Clock::now() + std::chrono::minutes(2), hideShorts};
+                displayFeed(std::move(*feed));
+            });
+        });
+    });
+}
 
-    kioskIndex_ %= kiosks_.size();
-    const auto feed = service_.get_home_feed(kiosks_[kioskIndex_].id);
-    if (!feed.has_value()) {
-        if (statusLabel) {
-            if (service_.error_message().empty()) {
-                statusLabel->setText(newpipe::tr("home/load_failed"));
-            } else {
-                statusLabel->setText(service_.error_message());
-            }
-        }
-        if (spinner) {
-            spinner->setVisibility(brls::Visibility::GONE);
-        }
-        if (!initialLoadCompleted_ && items_.empty() && initialLoadAttempts_ < 4) {
-            if (statusLabel) {
-                statusLabel->setText(newpipe::tr("home/preparing"));
-            }
-            newpipe::logf("home: auto retry attempt=%d", initialLoadAttempts_);
-            scheduleLoadHome(350);
-        }
-        return;
-    }
-
-    initialLoadCompleted_ = true;
-    items_ = feed->items;
-    newpipe::logf("home: feed=%s items=%zu", feed->kiosk.id.c_str(), items_.size());
+void HomeTab::displayFeed(newpipe::HomeFeed feed) {
+    displayedFeed_ = feed.kiosk.id;
+    items_ = std::move(feed.items);
+    newpipe::logf("home: feed=%s items=%zu", displayedFeed_.c_str(), items_.size());
     buildGrid();
-
-    if (statusLabel) {
-        std::string title = feed->kiosk.title;
-        const std::string option_key = "settings/home_kiosk/options/" + feed->kiosk.id;
-        const std::string translated = newpipe::tr(option_key);
-        if (!translated.empty() && translated != option_key) {
-            title = translated;
-        }
-        statusLabel->setText(newpipe::tr("common/count_with_title", title, items_.size()));
+    if (displayedFeed_.rfind("account_", 0) == 0) {
+        auto title = newpipe::tr("topbar/" + displayedFeed_);
+        if (items_.empty()) title = newpipe::tr(category_ == "live" ? "topbar/no_live" : "topbar/no_videos");
+        statusLabel->setText(title);
+        return;
     }
-    if (spinner) {
-        spinner->setVisibility(brls::Visibility::GONE);
-    }
-}
-
-void HomeTab::scheduleLoadHome(long delay_ms) {
-    brls::delay(delay_ms, [this]() { loadHome(); });
+    auto title = displayedFeed_ == "FEwhat_to_watch" ? newpipe::tr("topbar/personal")
+        : displayedFeed_ == "recommended" ? newpipe::tr("topbar/general")
+        : newpipe::tr("settings/home_kiosk/options/" + displayedFeed_);
+    statusLabel->setText(newpipe::tr("common/count_with_title", title, items_.size()));
 }
 
 void HomeTab::buildGrid() {
-    if (!gridBox) {
-        newpipe::log_line("home: buildGrid gridBox missing");
-        return;
-    }
-
-    newpipe::logf("home: buildGrid items=%zu", items_.size());
     newpipe::release_grid_focus(this, gridBox);
     gridBox->clearViews();
-    for (size_t i = 0; i < items_.size(); i += kGridColumns) {
-        auto* row = new brls::Box(brls::Axis::ROW);
-        row->setMarginBottom(8);
-
-        for (size_t j = i; j < i + kGridColumns && j < items_.size(); j++) {
-            auto* card = new StreamCard();
-            card->setData(items_[j]);
-            const size_t idx = j;
-            card->registerClickAction([this, idx](brls::View*) {
-                playStream(items_[idx]);
-                return true;
-            });
-            card->registerAction(newpipe::tr("common/info"), brls::ControllerButton::BUTTON_Y, [this, idx](brls::View*) {
-                openStream(items_[idx]);
-                return true;
-            });
-            card->addGestureRecognizer(new brls::TapGestureRecognizer(card));
-            row->addView(card);
-        }
-
-        gridBox->addView(row);
-    }
+    scrollFrame->setContentOffsetY(0, false);
+    newpipe::append_video_rows(gridBox, items_,
+        [this](size_t idx) { playStream(items_[idx]); },
+        [this](size_t idx) { openStream(items_[idx]); });
 }
 
-void HomeTab::cycleKiosk() {
-    if (!allowInitialInput()) {
-        return;
-    }
-    if (kiosks_.empty()) {
-        return;
-    }
+brls::View* HomeTab::hitTest(brls::Point point) {
+    return loadingText_.empty() ? brls::Box::hitTest(point) : nullptr;
+}
 
-    kioskIndex_ = (kioskIndex_ + 1) % kiosks_.size();
-    newpipe::logf("home: cycleKiosk newIndex=%zu id=%s", kioskIndex_, kiosks_[kioskIndex_].id.c_str());
-    loadHome();
+brls::View* HomeTab::getDefaultFocus() {
+    return loadingText_.empty() ? brls::Box::getDefaultFocus() : nullptr;
+}
+
+void HomeTab::draw(NVGcontext* vg, float x, float y, float w, float h,
+                   brls::Style style, brls::FrameContext* ctx) {
+    brls::Box::draw(vg, x, y, w, h, style, ctx);
+    if (loadingText_.empty() || w < 100 || h < 150) return;
+    nvgSave(vg);
+    nvgIntersectScissor(vg, x, y, w, h);
+    nvgBeginPath(vg);
+    nvgRect(vg, x, y, w, h);
+    nvgFillColor(vg, nvgRGBA(5, 8, 13, 185));
+    nvgFill(vg);
+    const float cx = x + w / 2, cy = y + h / 2;
+    const float panel = std::min(320.f, w - 32.f);
+    nvgBeginPath(vg);
+    nvgRoundedRect(vg, cx - panel / 2, cy - 69, panel, 138, 18);
+    nvgFillColor(vg, nvgRGB(35, 39, 48));
+    nvgFill(vg);
+    constexpr float tau = 6.2831853f;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    const float angle = tau * (ms % 950) / 950.f;
+    nvgStrokeWidth(vg, 5);
+    nvgLineCap(vg, NVG_ROUND);
+    nvgBeginPath(vg);
+    nvgCircle(vg, cx, cy - 17, 24);
+    nvgStrokeColor(vg, nvgRGB(70, 76, 87));
+    nvgStroke(vg);
+    nvgBeginPath(vg);
+    nvgArc(vg, cx, cy - 17, 24, angle, angle + tau * .33f, NVG_CW);
+    nvgStrokeColor(vg, nvgRGB(255, 83, 77));
+    nvgStroke(vg);
+    nvgFontFaceId(vg, statusLabel->getFont());
+    nvgFontSize(vg, 20);
+    nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+    nvgFillColor(vg, nvgRGB(248, 249, 252));
+    nvgText(vg, cx, cy + 34, loadingText_.c_str(), nullptr);
+    nvgRestore(vg);
+}
+
+void HomeTab::showChannel(newpipe::HomeFeed feed) {
+    cancelLoad();
+    displayedFeed_ = "channel";
+    items_ = std::move(feed.items);
+    statusLabel->setText(newpipe::tr("common/count_with_title", feed.kiosk.title, items_.size()));
+    gridBox->registerAction(newpipe::tr("hints/back"), brls::BUTTON_B, [this](brls::View*) {
+        if (displayedFeed_ != "channel") return false;
+        brls::Application::popActivity();
+        return true;
+    });
+    buildGrid();
+    if (gridBox->getDefaultFocus()) brls::Application::giveFocus(gridBox);
 }
 
 bool HomeTab::allowInitialInput() const {
-    if (interactionReady_.load()) {
+    if (std::chrono::steady_clock::now() >= readyAt_) {
         return true;
     }
 
@@ -182,11 +200,11 @@ bool HomeTab::allowInitialInput() const {
 }
 
 void HomeTab::playStream(const newpipe::StreamItem& item) {
-    if (!allowInitialInput()) {
+    if (!allowInitialInput() || !loadingText_.empty()) {
         return;
     }
     newpipe::logf("home: playStream url=%s", item.url.c_str());
-    const auto detail = service_.get_stream_detail(item.url);
+    const auto detail = item.url.empty() ? service_.get_stream_detail(item.url) : std::nullopt;
     const auto request = newpipe::build_playback_request(item, detail);
     if (!request.has_value()) {
         openStream(item);
@@ -201,7 +219,7 @@ void HomeTab::playStream(const newpipe::StreamItem& item) {
 }
 
 void HomeTab::openStream(const newpipe::StreamItem& item) {
-    if (!allowInitialInput()) {
+    if (!allowInitialInput() || !loadingText_.empty()) {
         return;
     }
     newpipe::logf("home: openStream url=%s", item.url.c_str());

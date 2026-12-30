@@ -19,6 +19,16 @@ namespace {
 using nlohmann::json;
 
 constexpr const char* kSearchApiUrl = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
+// Home presets only need the fields consumed by parse_stream_item. Keep
+// arbitrary searches on the full parser for other result layouts.
+constexpr const char* kHomeSearchUrl =
+    "https://www.youtube.com/youtubei/v1/search?prettyPrint=false&fields="
+    "contents/sectionListRenderer/contents/itemSectionRenderer/contents/compactVideoRenderer("
+    "videoId,title(simpleText,runs/text),thumbnail/thumbnails(url,width),"
+    "longBylineText(simpleText,runs(text,navigationEndpoint/browseEndpoint(browseId,canonicalBaseUrl))),"
+    "shortBylineText(simpleText,runs(text,navigationEndpoint/browseEndpoint(browseId,canonicalBaseUrl))),"
+    "lengthText(simpleText,runs/text),viewCountText(simpleText,runs/text),publishedTimeText(simpleText,runs/text),"
+    "badges/metadataBadgeRenderer/label,thumbnailOverlays/thumbnailOverlayTimeStatusRenderer/text)";
 constexpr const char* kBrowseApiUrl = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
 constexpr const char* kPlayerApiUrl = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 constexpr const char* kChannelFeedUrlPrefix = "https://www.youtube.com/feeds/videos.xml?channel_id=";
@@ -144,8 +154,15 @@ std::string get_thumbnail_url(const json& renderer) {
         return {};
     }
 
-    const auto& last = thumbs_it->back();
-    return get_string(last, "url");
+    // Cards are roughly 260 logical pixels wide. Prefer a 320px image
+    // over downloading a 640px thumbnail for every card.
+    const json* best = nullptr;
+    for (const auto& thumb : *thumbs_it) {
+        if (!thumb.is_object() || !thumb.contains("width") || !thumb["width"].is_number_integer()
+            || thumb["width"] < 300 || get_string(thumb, "url").empty()) continue;
+        if (!best || thumb["width"] < best->at("width")) best = &thumb;
+    }
+    return get_string(best ? *best : thumbs_it->back(), "url");
 }
 
 std::string get_channel_url(const json& text_node) {
@@ -1154,7 +1171,7 @@ std::optional<HomeFeed> YouTubeCatalogService::fetch_home_feed(
         return cache_it->second;
     }
 
-    const auto results = fetch_search_results(query, 16, allow_short_videos);
+    const auto results = fetch_search_results(query, 16, allow_short_videos, true);
     if (!error_message_.empty()) {
         logf("youtube: home feed failed id=%s error=%s", kiosk_id.c_str(), error_message_.c_str());
         return std::nullopt;
@@ -1617,7 +1634,8 @@ std::optional<CommentPage> YouTubeCatalogService::fetch_comments_from_watch(
 SearchResults YouTubeCatalogService::fetch_search_results(
     const std::string& query,
     size_t limit,
-    bool allow_short_videos) const {
+    bool allow_short_videos,
+    bool compact_home) const {
     error_message_.clear();
 
     SearchResults results;
@@ -1638,7 +1656,7 @@ SearchResults YouTubeCatalogService::fetch_search_results(
     };
 
     const auto response = client_->post(
-        kSearchApiUrl,
+        compact_home ? kHomeSearchUrl : kSearchApiUrl,
         payload.dump(),
         {
             {"Content-Type", "application/json"},
@@ -1661,6 +1679,10 @@ SearchResults YouTubeCatalogService::fetch_search_results(
 
     std::unordered_set<std::string> seen_ids;
     collect_stream_items(root, allow_short_videos, limit, seen_ids, results.items);
+    if (compact_home && results.items.empty() && response->find("compactVideoRenderer") == std::string::npos) {
+        log_line("youtube: unrecognized home layout, retrying full search");
+        return fetch_search_results(query, limit, allow_short_videos, false);
+    }
     if (results.items.empty()) {
         error_message_ = "유튜브 검색 결과가 없습니다";
         return results;

@@ -51,6 +51,10 @@ void register_views() {
     brls::Application::registerXMLView("AutoTabFrame", AutoTabFrame::create);
     brls::Application::registerXMLView("SVGImage", SVGImage::create);
     brls::Application::registerXMLView("HomeTab", HomeTab::create);
+    brls::Application::registerXMLView("PicksTab", []() -> brls::View* { return new HomeTab("picks"); });
+    brls::Application::registerXMLView("LiveTab", []() -> brls::View* { return new HomeTab("live"); });
+    brls::Application::registerXMLView("MusicTab", []() -> brls::View* { return new HomeTab("music"); });
+    brls::Application::registerXMLView("GamingTab", []() -> brls::View* { return new HomeTab("gaming"); });
     brls::Application::registerXMLView("SearchTab", SearchTab::create);
     brls::Application::registerXMLView("SubscriptionsTab", SubscriptionsTab::create);
     brls::Application::registerXMLView("LibraryTab", LibraryTab::create);

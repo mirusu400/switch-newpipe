@@ -143,11 +143,19 @@ PlaybackRequest enqueue
   -> SwitchPlayer
 ```
 
+## 구독 채널용 Google 로그인
+
+`src/tab/google_login.cpp`는 Borealis 작업 스레드에서 `src/switch/google_device.cpp`의 기기 인증과 YouTube Data API 요청을 실행한다. 화면에는 Google 인증 URL과 사용자 코드만 표시한다. QR은 Nayuki QR Code generator C 구현(MIT, 9a217d443937f60cc56c1458c39a211d7f2d3af5)으로 기기에서 생성한다.
+
+Google 세션은 AuthStore 쿠키와 분리한다. 구독 채널은 subscriptions.list로 50개씩 조회하고 채널 선택 시 기존 RSS 경로를 이용한다. OAuth 토큰을 홈이나 재생 요청에 보내지 않는다.
+
+개인 JSON이 없고 빌드에 `NEWPIPE_OAUTH_ORIGIN`이 설정된 경우 기기 인증, 승인 확인, 토큰 갱신을 [인증 서버](../oauth-server/README.md)로 보낸다. 서버는 Google의 기기 코드와 갱신 토큰을 암호화해 앱에 전달한다. 앱은 서버 주소별로 세션을 구분하고 QR 화면에서 사용자에게 서버 주소를 알린다. 서버에 채널 조회 요청은 보내지 않는다.
+
 ## 아직 비어 있는 부분
 
 - 채널 / 관련 영상 / 재생목록 계층
 - 영구 저장소
 - 플레이어 OSD / 화질 선택 / seek
 - 개인화 추천 홈
-- 앱 내부 OAuth / WebView 로그인
+- WebView 로그인
 - 댓글 / 재생목록 / 다운로드

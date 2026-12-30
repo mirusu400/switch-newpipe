@@ -1,0 +1,19 @@
+services:
+  homepage:
+    image: node:24-alpine
+    command: ["node", "/app/pages.mjs"]
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 32
+    restart: unless-stopped
+    ports: ["127.0.0.1:18438:8080"]
+    volumes:
+      - ./pages.mjs:/app/pages.mjs:ro
+      - ${NEWPIPE_ICON_FILE:-../resources/icon/icon.jpg}:/resources/icon/icon.jpg:ro
+    logging:
+      options:
+        max-size: 1m
+        max-file: "2"

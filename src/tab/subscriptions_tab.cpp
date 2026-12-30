@@ -1,4 +1,5 @@
 #include "tab/subscriptions_tab.hpp"
+#include <cmath>
 
 #include "activity/stream_detail_activity.hpp"
 #include "newpipe/auth_store.hpp"
@@ -7,43 +8,64 @@
 #include "newpipe/log.hpp"
 #include "newpipe/playback_helper.hpp"
 #include "newpipe/runtime.hpp"
-#include "view/stream_card.hpp"
+#include "view/video_grid.hpp"
 #include "view/tab_focus.hpp"
 
-namespace {
-constexpr size_t kGridColumns = 4;
-}
 
 SubscriptionsTab::SubscriptionsTab() : service_() {
     this->inflateFromXMLRes("xml/tabs/subscriptions.xml");
     newpipe::log_line("subscriptions: construct");
-    brls::delay(700, [this]() { interactionReady_.store(true); });
+    readyAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
 
     this->refresh();
 }
 
 void SubscriptionsTab::onCreate() {
-    // Mirrored on the sidebar item: while signed out this tab has no focusable
-    // child, so a content-only action could never be triggered.
+    // Handle Back inside this tab before the frame moves focus to the sidebar.
+    auto back = [this](brls::View*) { return backToChannels(); };
+    for (brls::View* view : std::vector<brls::View*>{gridBox, backChip, getTabBar()})
+        view->registerAction(newpipe::tr("hints/back"), brls::BUTTON_B, back, true);
+    backChip->registerClickAction(back);
+    backChip->addGestureRecognizer(new brls::TapGestureRecognizer(backChip));
+    this->registerTabAction(newpipe::tr("google/action"), brls::BUTTON_LB, [this](brls::View*) {
+        googleAction();
+        return true;
+    });
+    // Keep these shortcuts available while focus is on the sidebar.
     this->registerTabAction(newpipe::tr("common/refresh"), brls::ControllerButton::BUTTON_X, [this](brls::View*) {
-        this->refresh();
+        refresh();
         return true;
     });
     this->registerTabAction(newpipe::tr("subscriptions/session_action"), brls::ControllerButton::BUTTON_RB, [this](brls::View*) {
+        if (signingIn_) refresh();
         this->openSessionDialog();
         return true;
     });
 }
 
 bool SubscriptionsTab::allowInitialInput() const {
-    return interactionReady_.load();
+    return std::chrono::steady_clock::now() >= readyAt_;
 }
 
 void SubscriptionsTab::refresh() {
-    newpipe::log_line("subscriptions: refresh");
-    if (this->spinner) {
-        this->spinner->setVisibility(brls::Visibility::VISIBLE);
+    if (backChip->isFocused() && getTabBar()) brls::Application::giveFocus(getTabBar());
+    revision_ = newpipe::GoogleDevice::revision();
+    clearGrid();
+    currentChannel_.clear();
+    backChip->setVisibility(brls::Visibility::GONE);
+    loadingText_.clear();
+    cookieRequest_.reset();
+    channelRequest_.reset();
+    google_.reset();
+    signingIn_ = false;
+    auto account = std::make_shared<newpipe::GoogleDevice>();
+    if (account->configure() && account->restore()) {
+        google_ = account;
+        service_.load_auth_session(nullptr);
+        runGoogle(Job::Page);
+        return;
     }
+    newpipe::log_line("subscriptions: refresh");
 
     std::string auth_error;
     if (!this->service_.load_auth_session(&auth_error)) {
@@ -55,26 +77,38 @@ void SubscriptionsTab::refresh() {
             this->bodyLabel->setText(newpipe::tr("subscriptions/session_load_failed_body"));
         }
         this->clearGrid();
-        if (this->spinner) {
-            this->spinner->setVisibility(brls::Visibility::GONE);
-        }
         return;
     }
 
     if (!this->service_.has_auth_session()) {
         this->showSignedOutState();
-        if (this->spinner) {
-            this->spinner->setVisibility(brls::Visibility::GONE);
-        }
         return;
     }
 
-    const auto feed = this->service_.get_subscriptions_feed();
+    clearGrid();
+    loadingText_ = newpipe::tr("google/videos_loading");
+    cookieRequest_ = std::make_shared<int>(0);
+    std::weak_ptr<int> pending = cookieRequest_;
+    brls::async([this, pending]() {
+        if (pending.expired()) return;
+        newpipe::YouTubeCatalogService catalog;
+        auto feed = catalog.get_subscriptions_feed();
+        brls::sync([this, pending, feed = std::move(feed), error = catalog.error_message()]() {
+            if (pending.expired()) return;
+            cookieRequest_.reset();
+            loadingText_.clear();
+            showCookieFeed(feed, error);
+        });
+    });
+}
+
+void SubscriptionsTab::showCookieFeed(const std::optional<newpipe::HomeFeed>& feed,
+                                      const std::string& error) {
     if (!feed.has_value()) {
         if (this->statusLabel) {
-            this->statusLabel->setText(this->service_.error_message().empty()
+            this->statusLabel->setText(error.empty()
                     ? newpipe::tr("subscriptions/feed_load_failed")
-                    : this->service_.error_message());
+                    : error);
         }
         const auto session = this->service_.auth_session();
         if (this->bodyLabel) {
@@ -85,9 +119,6 @@ void SubscriptionsTab::refresh() {
             this->bodyLabel->setText(body);
         }
         this->clearGrid();
-        if (this->spinner) {
-            this->spinner->setVisibility(brls::Visibility::GONE);
-        }
         return;
     }
 
@@ -111,9 +142,6 @@ void SubscriptionsTab::refresh() {
         body += "\n" + newpipe::tr("subscriptions/controls");
         this->bodyLabel->setText(body);
     }
-    if (this->spinner) {
-        this->spinner->setVisibility(brls::Visibility::GONE);
-    }
 }
 
 void SubscriptionsTab::buildGrid() {
@@ -123,28 +151,9 @@ void SubscriptionsTab::buildGrid() {
 
     newpipe::release_grid_focus(this, this->gridBox);
     this->gridBox->clearViews();
-    for (size_t i = 0; i < this->items_.size(); i += kGridColumns) {
-        auto* row = new brls::Box(brls::Axis::ROW);
-        row->setMarginBottom(8);
-
-        for (size_t j = i; j < i + kGridColumns && j < this->items_.size(); j++) {
-            auto* card = new StreamCard();
-            card->setData(this->items_[j]);
-            const size_t idx = j;
-            card->registerClickAction([this, idx](brls::View*) {
-                this->playStream(this->items_[idx]);
-                return true;
-            });
-            card->registerAction(newpipe::tr("common/info"), brls::ControllerButton::BUTTON_Y, [this, idx](brls::View*) {
-                this->openStream(this->items_[idx]);
-                return true;
-            });
-            card->addGestureRecognizer(new brls::TapGestureRecognizer(card));
-            row->addView(card);
-        }
-
-        this->gridBox->addView(row);
-    }
+    newpipe::append_video_rows(gridBox, items_,
+        [this](size_t idx) { playStream(items_[idx]); },
+        [this](size_t idx) { openStream(items_[idx]); });
 }
 
 void SubscriptionsTab::clearGrid() {
@@ -157,6 +166,14 @@ void SubscriptionsTab::clearGrid() {
 
 void SubscriptionsTab::showSignedOutState() {
     this->clearGrid();
+    auto* login = new brls::Button();
+    login->setText(newpipe::tr("google/action"));
+    login->setHeight(60);
+    login->registerClickAction([this](brls::View*) {
+        googleAction();
+        return true;
+    });
+    gridBox->addView(login);
     if (this->statusLabel) {
         this->statusLabel->setText(newpipe::tr("subscriptions/signed_out_title"));
     }
@@ -243,7 +260,8 @@ void SubscriptionsTab::playStream(const newpipe::StreamItem& item) {
         return;
     }
     newpipe::logf("subscriptions: playStream url=%s", item.url.c_str());
-    const auto detail = this->service_.get_stream_detail(item.url);
+    // A watch URL is enough for the player. Keep detail requests on Y.
+    const auto detail = item.url.empty() ? service_.get_stream_detail(item.url) : std::nullopt;
     const auto request = newpipe::build_playback_request(item, detail);
     if (!request.has_value()) {
         this->openStream(item);
@@ -261,4 +279,41 @@ void SubscriptionsTab::openStream(const newpipe::StreamItem& item) {
         return;
     }
     brls::Application::pushActivity(new StreamDetailActivity(item));
+}
+
+
+brls::View* SubscriptionsTab::hitTest(brls::Point point) {
+    return loadingText_.empty() ? brls::Box::hitTest(point) : nullptr;
+}
+
+void SubscriptionsTab::draw(NVGcontext* vg, float x, float y, float w, float h,
+                            brls::Style style, brls::FrameContext* ctx) {
+    brls::Box::draw(vg, x, y, w, h, style, ctx);
+    if (loadingText_.empty() || w < 80 || h < 100) return;
+
+    // Draw over the content without changing layout or capturing the sidebar.
+    nvgSave(vg);
+    nvgIntersectScissor(vg, x, y, w, h);
+    auto fill = [vg](float left, float top, float width, float height, float r, NVGcolor color) {
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, left, top, width, height, r);
+        nvgFillColor(vg, color);
+        nvgFill(vg);
+    };
+    fill(x, y, w, h, 0, nvgRGBA(5, 8, 13, 180));
+    const float cx = x + w / 2, cy = y + h / 2;
+    const float panel = std::min(360.f, w - 24.f);
+    fill(cx - panel / 2, cy - 56, panel, 112, 16, nvgRGB(35, 39, 48));
+    nvgFontFaceId(vg, statusLabel->getFont());
+    nvgFontSize(vg, 20);
+    nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+    nvgFillColor(vg, nvgRGB(248, 249, 252));
+    nvgText(vg, cx, cy - 14, loadingText_.c_str(), nullptr);
+    const float track = panel - 48, left = cx - track / 2;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float phase = 0.5f - 0.5f * std::cos((ms % 1600) * 0.0039269908f);
+    fill(left, cy + 17, track, 6, 3, nvgRGB(70, 76, 87));
+    fill(left + track * .7f * phase, cy + 17, track * .3f, 6, 3, nvgRGB(255, 80, 75));
+    nvgRestore(vg);
 }

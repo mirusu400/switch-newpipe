@@ -1,0 +1,30 @@
+# Include in the http context of an HTTPS reverse proxy on the Docker host.
+# Replace auth.example.org and certificate paths before use.
+limit_req_zone $binary_remote_addr zone=newpipe_client:1m rate=60r/m;
+limit_req_zone $binary_remote_addr zone=newpipe_start:1m rate=6r/m;
+
+server {
+    listen 443 ssl;
+    server_name auth.example.org;
+    ssl_certificate /etc/letsencrypt/live/auth.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/auth.example.org/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
+    client_max_body_size 8k;
+    limit_req_status 429;
+    error_page 429 = @busy;
+
+    location @busy {
+        default_type application/json;
+        return 429 '{"error":"unavailable"}';
+    }
+    location = /device {
+        limit_req zone=newpipe_start burst=3 nodelay;
+        proxy_pass http://127.0.0.1:18437;
+    }
+    location ~ ^/(health|poll|refresh)$ {
+        limit_req zone=newpipe_client burst=10 nodelay;
+        proxy_pass http://127.0.0.1:18437;
+    }
+    location / { return 404; }
+}
