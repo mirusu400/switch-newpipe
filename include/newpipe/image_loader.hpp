@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <mutex>
 #include <queue>
@@ -35,11 +36,14 @@ private:
 
     std::thread thread_;
     std::mutex mutex_;
+    std::condition_variable ready_;
     std::queue<AsyncRequest> queue_;
     std::atomic<bool> running_{false};
 
     std::mutex cache_mutex_;
     std::unordered_map<std::string, std::string> cache_;
+    std::queue<std::string> cacheOrder_;
+    size_t cacheBytes_ = 0;
 };
 
 }  // namespace newpipe

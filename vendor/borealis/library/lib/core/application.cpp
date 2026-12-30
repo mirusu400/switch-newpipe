@@ -525,9 +525,13 @@ void Application::navigate(FocusDirection direction, bool repeating)
 
     View* currentFocus = Application::currentFocus;
 
-    // Do nothing if there is no current focus
+    // A refreshed grid may have lost its focused child since the last input.
     if (!currentFocus)
+    {
+        if (!Application::activitiesStack.empty())
+            Application::giveFocus(Application::activitiesStack.back()->getDefaultFocus());
         return;
+    }
 
     View* nextFocus = nullptr;
 
@@ -626,7 +630,12 @@ bool Application::setInputType(InputType type)
     if (type == InputType::GAMEPAD)
     {
         Application::setDrawCoursor(false);
-        Application::currentFocus->onFocusGained();
+        // Touch scrolling or a disappearing view can leave no focus. Input
+        // listeners above can also change it. giveFocus sends onFocusGained.
+        if (Application::currentFocus)
+            Application::currentFocus->onFocusGained();
+        else if (!Application::activitiesStack.empty())
+            Application::giveFocus(Application::activitiesStack.back()->getDefaultFocus());
     }
 
     return true;
