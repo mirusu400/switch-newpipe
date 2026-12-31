@@ -31,7 +31,7 @@
 - Choose Recommended, Search, Subscriptions, Subscription picks, Live, Music, Gaming, Library or Settings in the sidebar.
 - Watch YouTube up to **1080p** in docked mode (**720p** handheld) — HLS streaming, no throttle
 - Search for any video and play it immediately
-- Log in with cookies to see your subscriptions and personalized recommendations
+- Scan a QR code to switch between YouTube accounts or import cookies for your subscriptions
 - Save watch history and favorites locally
 - English & Korean UI
 
@@ -44,7 +44,7 @@
 | `A` | Play video from list |
 | `Y` | Open video details |
 | `X` | Refresh / Reset defaults |
-| `RB` | Manage login session (Subscriptions tab) |
+| `L / R` | Manage Google accounts / cookies in Subscriptions |
 
 ### Player
 

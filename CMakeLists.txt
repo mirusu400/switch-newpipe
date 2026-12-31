@@ -12,8 +12,18 @@ set(LIBROMFS_PREBUILT_GENERATOR
 include(${BOREALIS_LIBRARY}/cmake/commonOption.cmake)
 include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
 
+# CMake project versions are numeric. Keep the prerelease suffix in the
+# user-visible version and in the Switch application metadata.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" SWITCH_NEWPIPE_VERSION LIMIT_COUNT 1)
+string(LENGTH "${SWITCH_NEWPIPE_VERSION}" VERSION_LENGTH)
+if(VERSION_LENGTH GREATER 15 OR NOT SWITCH_NEWPIPE_VERSION MATCHES "^([0-9]+[.][0-9]+[.][0-9]+)(-[a-z0-9]+([.][a-z0-9]+)*)?$")
+    message(FATAL_ERROR "VERSION must fit the Switch display version (max 15 characters)")
+endif()
+set(SWITCH_NEWPIPE_NUMERIC_VERSION "${CMAKE_MATCH_1}")
+
 project(switch_newpipe
-    VERSION 0.0.5
+    VERSION ${SWITCH_NEWPIPE_NUMERIC_VERSION}
     LANGUAGES C CXX
 )
 
@@ -78,7 +88,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     APP_NAME="${PROJECT_NAME}"
-    APP_VERSION="${PROJECT_VERSION}"
+    APP_VERSION="${SWITCH_NEWPIPE_VERSION}"
 )
 
 target_compile_options(${PROJECT_NAME} PRIVATE
@@ -118,7 +128,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 if (PLATFORM_SWITCH)
     add_custom_target(${PROJECT_NAME}.nro
         DEPENDS ${PROJECT_NAME}
-        COMMAND ${NX_NACPTOOL_EXE} --create "Switch-NewPipe" "${PROJECT_AUTHOR}" "${PROJECT_VERSION}" ${PROJECT_NAME}.nacp
+        COMMAND ${NX_NACPTOOL_EXE} --create "Switch-NewPipe" "${PROJECT_AUTHOR}" "${SWITCH_NEWPIPE_VERSION}" ${PROJECT_NAME}.nacp
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_RESOURCES} ${CMAKE_BINARY_DIR}/resources
         COMMAND ${NX_ELF2NRO_EXE} ${PROJECT_NAME}.elf ${PROJECT_NAME}.nro
             --icon=${PROJECT_ICON}

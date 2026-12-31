@@ -1,13 +1,13 @@
 name: Release Build
 
 on:
-  release:
-    types:
-      - published
+  push:
+    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-switch-release:
@@ -19,6 +19,14 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+
+      - name: Check version tag
+        if: github.ref_type == 'tag'
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(cat VERSION)" || {
+            echo "::error::Tag does not match VERSION"
+            exit 1
+          }
 
       - name: Reject local credentials and account files
         run: |
@@ -40,18 +48,24 @@ jobs:
       - name: Test OAuth service contract
         run: node --test oauth-server/server.test.mjs
 
+      - name: Test playback and stream selection
+        run: make -j2 test-hls test-playback test-controls test-storyboard test-ump
+
       - name: Build Switch NRO
         env:
           NEWPIPE_OAUTH_ORIGIN: ${{ vars.NEWPIPE_OAUTH_ORIGIN }}
           PORTLIBS_DIR: ${{ github.workspace }}/.cache/portlibs-switch
-        run: ./build.sh
+        run: |
+          test -n "$NEWPIPE_OAUTH_ORIGIN" || { echo "::error::Missing OAuth origin"; exit 1; }
+          ./build.sh
 
       - name: Prepare release artifacts
         run: |
           python3 scripts/check_release.py cmake-build-switch/switch_newpipe.nro
           mkdir -p dist
           cp cmake-build-switch/switch_newpipe.nro dist/switch_newpipe.nro
-          sha256sum dist/switch_newpipe.nro > dist/SHA256SUMS.txt
+          cd dist
+          sha256sum switch_newpipe.nro > SHA256SUMS.txt
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -61,12 +75,34 @@ jobs:
             dist/switch_newpipe.nro
             dist/SHA256SUMS.txt
 
-      - name: Upload assets to GitHub Release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
+  publish:
+    needs: build-switch-release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
         with:
-          files: |
-            dist/switch_newpipe.nro
-            dist/SHA256SUMS.txt
-          fail_on_unmatched_files: true
-          overwrite_files: true
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: switch-newpipe-release
+          path: dist
+      - name: Publish verified release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          tag="$GITHUB_REF_NAME"
+          flags=(--verify-tag --title "Switch-NewPipe $tag")
+          if [[ "$tag" == *-* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          notes="docs/releases/$tag.md"
+          if [[ -s "$notes" ]]; then
+            flags+=(--notes-file "$notes")
+          else
+            flags+=(--generate-notes)
+          fi
+          gh release create "$tag" "${flags[@]}" dist/switch_newpipe.nro dist/SHA256SUMS.txt
