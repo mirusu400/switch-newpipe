@@ -231,13 +231,37 @@
     "replies": "Replies {}"
   },
   "player": {
+    "exit": {
+      "title": "Exit the player?",
+      "continue": "Keep watching",
+      "confirm": "Exit",
+      "hint": "Left/Right  Select     A  Confirm     B  Cancel"
+    },
     "status": {
       "paused": "PAUSED",
       "live": "LIVE",
       "playing": "PLAYING",
       "volume": "VOL"
     },
-    "osd_controls": "A PAUSE  B BACK  XY OSD  UPDN VOL  PAD 10S  LBRB 60S",
+    "ui": {
+      "settings": "Playback settings",
+      "auto": "Auto",
+      "quality": "Quality",
+      "speed": "Speed",
+      "captions": "Subtitles",
+      "none": "Unavailable",
+      "off": "Off",
+      "menu_hint": "Up/down to select    Left/right to change",
+      "apply": "A  Apply      B  Cancel",
+      "reload": "Changing quality reopens this video.",
+      "applied": "Settings applied",
+      "cancelled": "Autoplay cancelled",
+      "caption_error": "Could not load subtitles",
+      "resume_unavailable": "Saved position is outside the available range",
+      "next": "Up next in {}s",
+      "next_hint": "A  Play now      B  Cancel"
+    },
+    "osd_controls": "A  Pause     B  Exit     X  Settings     Y  Pin     Left/Right  Seek     L/R  60s     Up/Down  Volume",
     "osd": {
       "auto": "OSD AUTO",
       "locked": "OSD LOCKED",

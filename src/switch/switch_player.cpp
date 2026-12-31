@@ -31,7 +31,18 @@
 #include <mpv/render_gl.h>
 #include <mpv/stream_cb.h>
 
+// The player owns a GLES2 context independent of the Borealis GL3 window.
+#include <nanovg.h>
+#define NANOVG_GLES2_IMPLEMENTATION
+#include <nanovg_gl.h>
+
 #include "newpipe/i18n.hpp"
+#include "newpipe/player_overlay.hpp"
+#include "newpipe/player_asset.hpp"
+#include "newpipe/playback_controls.hpp"
+#include "newpipe/settings_store.hpp"
+#include "newpipe/seek_preview.hpp"
+#include "newpipe/webvtt.hpp"
 #include "newpipe/log.hpp"
 #include "newpipe/ump.hpp"
 #include "newpipe/youtube_resolver.hpp"
@@ -49,7 +60,20 @@ constexpr const char* kUmpDownloadUserAgent =
 constexpr const char* kProtocolPrefix = "switchcache://";
 constexpr float kPi = 3.14159265f;
 constexpr size_t kInitialStreamBufferBytes = 512 * 1024;
-constexpr double kShortSeekSeconds = 10.0;
+constexpr std::array<double, 7> kSpeeds{0.5, 0.75, 1, 1.25, 1.5, 1.75, 2};
+constexpr std::array<const char*, 7> kSpeedNames{"0.5x", "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x"};
+
+struct PlayerOptions {
+    PlaybackQualityMode quality = PlaybackQualityMode::BEST;
+    int speed = 2;
+    std::string caption;
+    // Keep the current VOD's cues across a quality change.
+    std::shared_ptr<const WebVtt> cues;
+    double volume = 100;
+    bool paused = false;
+    bool restart = false;
+    double position = 0;
+};
 constexpr double kLongSeekSeconds = 60.0;
 
 std::string translate_loading_text(const std::string& value) {
@@ -442,8 +466,8 @@ const char* end_reason_to_string(mpv_end_file_reason reason) {
 
 class SwitchPlayer {
 public:
-    explicit SwitchPlayer(const PlaybackRequest& request)
-        : request_(request) {
+    SwitchPlayer(const PlaybackRequest& request, PlayerOptions& options)
+        : request_(request), options_(options) {
     }
 
     ~SwitchPlayer() {
@@ -451,11 +475,11 @@ public:
     }
 
     bool run(std::string& error) {
-        logf("player: run begin title=%s request_url=%s", request_.title.c_str(), request_.url.c_str());
+        log_line("player: run begin");
         appletSetMediaPlaybackState(true);
         set_loading_status(
             newpipe::tr("player/loading/preparing_playback"),
-            clamp_text(uppercase_ascii(request_.title), 40));
+            request_.title);
 
         if (!init_sdl(error)) {
             logf("player: init_sdl failed error=%s", error.c_str());
@@ -487,6 +511,7 @@ public:
         player_input_ready_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
         mpv_events_pending_.store(true);
         loop();
+        save_position();
         if (seek_errors_ || log_overflows_)
             logf("player: cache seek failures=%zu mpv log overflows=%zu", seek_errors_, log_overflows_);
         error = terminal_error_;
@@ -710,8 +735,8 @@ private:
 
     void set_loading_status(const std::string& title, const std::string& detail) {
         std::lock_guard<std::mutex> lock(status_mutex_);
-        const std::string normalized_title = clamp_text(uppercase_ascii(title), 40);
-        const std::string normalized_detail = clamp_text(uppercase_ascii(detail), 48);
+        const auto& normalized_title = title;
+        const auto& normalized_detail = detail;
         if (normalized_title == loading_title_ && normalized_detail == loading_detail_) {
             return;
         }
@@ -726,7 +751,7 @@ private:
     }
 
     void show_osd_message(const std::string& message, int duration_ms = 2500) {
-        osd_message_ = clamp_text(uppercase_ascii(message), 52);
+        osd_message_ = message;
         osd_visible_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(duration_ms);
     }
 
@@ -750,8 +775,8 @@ private:
         last_osd_refresh_ = now;
 
         double value = 0.0;
-        if (mpv_get_property(mpv_, "time-pos", MPV_FORMAT_DOUBLE, &value) >= 0 && std::isfinite(value)
-            && now >= osd_time_hold_until_) {
+        if (now >= osd_time_hold_until_
+            && mpv_get_property(mpv_, "time-pos", MPV_FORMAT_DOUBLE, &value) >= 0 && std::isfinite(value)) {
             last_time_pos_ = std::max(0.0, value);
         }
         if (mpv_get_property(mpv_, "duration", MPV_FORMAT_DOUBLE, &value) >= 0 && std::isfinite(value)) {
@@ -766,14 +791,14 @@ private:
             last_pause_state_ = paused_flag != 0;
         }
 
-        char* media_title = mpv_get_property_string(mpv_, "media-title");
-        if (media_title) {
-            const std::string normalized = clamp_text(uppercase_ascii(media_title), 52);
-            if (!normalized.empty()) {
-                osd_title_ = normalized;
-            }
-            mpv_free(media_title);
-        }
+        if (osd_title_.empty()) osd_title_ = get_mpv_property_text("media-title");
+        eof_ = flag("eof-reached");
+        seeking_ = flag("seeking");
+        bool waiting = flag("paused-for-cache") || seeking_;
+        if (waiting && !buffering_) buffering_since_ = now;
+        buffering_ = waiting;
+        if (mpv_get_property(mpv_, "demuxer-cache-time", MPV_FORMAT_DOUBLE, &value) >= 0 && std::isfinite(value))
+            cache_time_ = value;
     }
 
     std::string get_mpv_property_text(const char* name) const {
@@ -817,129 +842,295 @@ private:
         force_redraw = true;
     }
 
-    void render_playback_osd(int width, int height) {
-        refresh_osd_snapshot();
-        if (!should_draw_osd()) {
+    using Clock = std::chrono::steady_clock;
+    SeekGesture gesture_;
+    SeekPreview preview_;
+    std::vector<SubtitleTrack> subtitles_;
+    std::vector<PlaybackQualityMode> qualities_{PlaybackQualityMode::BEST};
+    std::thread caption_thread_;
+    std::atomic<bool> captions_ready_{false};
+    std::atomic<bool> cancel_caption_{false};
+    WebVtt downloaded_captions_;
+    std::string downloading_label_;
+    bool caption_success_ = false;
+    int menu_row_ = -1;
+    PlayerOptions draft_;
+    NextVideo next_;
+    bool completed_ = false;
+    bool eof_ = false;
+    bool buffering_ = false;
+    bool seeking_ = false;
+    Clock::time_point buffering_since_{};
+    Clock::time_point last_save_{};
+    Clock::time_point preview_until_{};
+    double preview_position_ = 0;
+    double cache_time_ = 0;
+    bool resume_pending_ = true;
+    bool defer_save_ = false;
+
+    static std::string ui(const char* key) {
+        return newpipe::tr(std::string("player/ui/") + key);
+    }
+
+    bool flag(const char* name) {
+        int value = 0;
+        return mpv_get_property(mpv_, name, MPV_FORMAT_FLAG, &value) >= 0 && value;
+    }
+
+    void save_position() {
+        if (!request_.save_progress || !first_frame_rendered_ || active_is_live_
+            || (!completed_ && (!last_duration_ || resume_pending_ || defer_save_ || seeking_))) return;
+        request_.save_progress(last_time_pos_, last_duration_, completed_);
+        last_save_ = Clock::now();
+    }
+
+    void choose_next(bool& running) {
+        if (!request_.play_next) return;
+        completed_ = true;
+        request_.play_next();
+        running = false;
+        log_line("player: next requested");
+    }
+
+    void start_captions() {
+        if (caption_thread_.joinable() || options_.caption.empty() || options_.cues) return;
+        for (const auto& track : subtitles_) {
+            if (track.label != options_.caption) continue;
+            downloading_label_ = track.label;
+            cancel_caption_.store(false);
+            caption_thread_ = std::thread([this, url = track.url] {
+                std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+                PlayerAsset body{4 * 1024 * 1024, {}};
+                caption_success_ = body.fetch(curl.get(), url, cancel_caption_) &&
+                    downloaded_captions_.parse(std::string_view(
+                        reinterpret_cast<const char*>(body.bytes.data()), body.bytes.size()));
+                captions_ready_.store(true);
+            });
             return;
         }
+        options_.caption.clear();
+    }
 
-        const int margin = std::max(20, width / 40);
-        const int top_panel_width = std::min(width - margin * 2, width * 3 / 4);
-        const int top_panel_height = std::max(92, height / 8);
-        const int top_panel_x = margin;
-        const int top_panel_y = margin;
-        const int bottom_panel_width = width - margin * 2;
-        const int bottom_panel_height = std::max(108, height / 6);
-        const int bottom_panel_x = margin;
-        const int bottom_panel_y = height - bottom_panel_height - margin;
-
-        fill_rect(top_panel_x, top_panel_y, top_panel_width, top_panel_height, height, 0.05f, 0.05f, 0.05f);
-        fill_rect(
-            bottom_panel_x, bottom_panel_y, bottom_panel_width, bottom_panel_height, height, 0.04f, 0.04f, 0.04f);
-
-        const int title_scale = std::max(2, height / 300);
-        const int meta_scale = std::max(2, height / 360);
-        const std::string title = clamp_text(
-            osd_title_.empty() ? clamp_text(uppercase_ascii(request_.title), 52) : osd_title_, 52);
-        const std::string playback_state = last_pause_state_ ? newpipe::tr("player/status/paused")
-            : active_is_live_ ? newpipe::tr("player/status/live")
-                              : newpipe::tr("player/status/playing");
-        const std::string status_line = is_temporary_osd_visible() && !osd_message_.empty()
-            ? osd_message_
-            : clamp_text(
-                  playback_state
-                      + (active_quality_label_.empty()
-                             ? ""
-                             : "  " + clamp_text(uppercase_ascii(active_quality_label_), 18))
-                      + "  " + newpipe::tr("player/status/volume")
-                      + " " + std::to_string(static_cast<int>(std::lround(last_volume_))),
-                  52);
-
-        if (!title.empty()) {
-            draw_text_line(
-                top_panel_x + 18,
-                top_panel_y + 16,
-                title_scale,
-                height,
-                title,
-                0.96f,
-                0.96f,
-                0.96f);
+    void poll_captions() {
+        if (!captions_ready_.exchange(false)) return;
+        caption_thread_.join();
+        if (cancel_caption_ || downloading_label_ != options_.caption) {
+            start_captions();
+        } else if (caption_success_) {
+            options_.cues = std::make_shared<WebVtt>(std::move(downloaded_captions_));
+            log_line("player: captions loaded");
+        } else {
+            options_.caption.clear();
+            show_osd_message(ui("caption_error"));
         }
-        draw_text_line(
-            top_panel_x + 18,
-            top_panel_y + 16 + title_scale * 9,
-            meta_scale,
-            height,
-            status_line,
-            last_pause_state_ ? 1.0f : 0.78f,
-            last_pause_state_ ? 0.78f : 0.78f,
-            last_pause_state_ ? 0.32f : 0.78f);
+    }
 
-        const int bar_x = bottom_panel_x + 20;
-        const int bar_y = bottom_panel_y + 18;
-        const int bar_width = bottom_panel_width - 40;
-        const int bar_height = std::max(10, height / 72);
-        fill_rect(bar_x, bar_y, bar_width, bar_height, height, 0.18f, 0.18f, 0.18f);
-
-        if (active_is_live_) {
-            fill_rect(bar_x, bar_y, std::max(72, bar_width / 5), bar_height, height, 0.92f, 0.20f, 0.18f);
-        } else if (last_duration_ > 1.0) {
-            // How far the cache reaches, i.e. how far a seek can currently land.
-            if (const auto buffered = buffered_ratio()) {
-                fill_rect(
-                    bar_x,
-                    bar_y,
-                    static_cast<int>(std::round(bar_width * *buffered)),
-                    bar_height,
-                    height,
-                    0.42f,
-                    0.42f,
-                    0.42f);
+    void update_playback(bool& running, bool& paused, bool& redraw) {
+        const auto now = Clock::now();
+        refresh_osd_snapshot();
+        poll_captions();
+        if (gesture_.direction()) {
+            double end = last_duration_ - 1;
+            if (auto limit = buffered_seek_limit_seconds()) end = std::min(end, *limit - 2);
+            if (gesture_.advance(end, now)) redraw = true;
+        }
+        if (resume_pending_ && last_duration_ > 0) {
+            resume_pending_ = false;
+            last_save_ = now;
+            if (!active_is_live_ && request_.resume_seconds > 0 && request_.resume_seconds < last_duration_ - 1) {
+                auto limit = buffered_seek_limit_seconds();
+                if (!is_media_seekable() || (limit && *limit < request_.resume_seconds + 2)) {
+                    defer_save_ = true;
+                    show_osd_message(ui("resume_unavailable"));
+                } else {
+                    seek_relative(request_.resume_seconds - last_time_pos_, redraw);
+                    defer_save_ = true;
+                    logf("player: resume target=%.1f", request_.resume_seconds);
+                }
             }
-            const double ratio = clamp_double(last_time_pos_ / last_duration_, 0.0, 1.0);
-            fill_rect(bar_x, bar_y, static_cast<int>(std::round(bar_width * ratio)), bar_height, height, 0.95f, 0.95f, 0.95f);
         }
+        if (defer_save_ && now > osd_time_hold_until_ && !seeking_
+            && last_time_pos_ >= request_.resume_seconds - 2) defer_save_ = false;
+        if (now - last_save_ > std::chrono::seconds(30) && !paused && !seeking_
+            && now > osd_time_hold_until_) save_position();
 
-        const std::string left_time =
-            active_is_live_ ? newpipe::tr("player/status/live") : format_playback_time(last_time_pos_);
-        const std::string right_time =
-            active_is_live_ ? clamp_text(uppercase_ascii(active_quality_label_), 18) : format_playback_time(last_duration_);
-        const std::string center_line = clamp_text(newpipe::tr("player/osd_controls"), 52);
+        const bool pending_seek = seeking_ || now < osd_time_hold_until_;
+        const bool blocked = paused || gesture_.direction() || menu_row_ >= 0
+            || exit_choice_ != ExitChoice::Hidden || pending_seek;
+        if (eof_ && !pending_seek) completed_ = true;
+        if (next_.update(last_time_pos_, last_duration_, !active_is_live_ && request_.play_next,
+                         blocked, eof_)) choose_next(running);
+    }
 
-        draw_text_line(bar_x, bar_y + bar_height + 14, meta_scale, height, left_time, 0.94f, 0.94f, 0.94f);
-        draw_text_line(
-            bar_x + std::max(0, (bar_width - measure_text_width(center_line, meta_scale)) / 2),
-            bar_y + bar_height + 14,
-            meta_scale,
-            height,
-            center_line,
-            0.62f,
-            0.62f,
-            0.62f);
-        draw_text_line(
-            bar_x + std::max(0, bar_width - measure_text_width(right_time, meta_scale)),
-            bar_y + bar_height + 14,
-            meta_scale,
-            height,
-            right_time,
-            0.82f,
-            0.82f,
-            0.82f);
+    void release_seek(int direction, bool& redraw) {
+        if (auto target = gesture_.release(direction)) {
+            seek_relative(*target - last_time_pos_, redraw);
+            preview_position_ = last_time_pos_;
+            preview_until_ = Clock::now() + std::chrono::milliseconds(2200);
+        }
+    }
 
-        const int volume_bar_y = bottom_panel_y + bottom_panel_height - 28;
-        const int volume_bar_width = bottom_panel_width / 4;
-        const int volume_bar_x = bottom_panel_x + bottom_panel_width - volume_bar_width - 20;
-        fill_rect(volume_bar_x, volume_bar_y, volume_bar_width, 10, height, 0.16f, 0.16f, 0.16f);
-        fill_rect(
-            volume_bar_x,
-            volume_bar_y,
-            static_cast<int>(std::round(volume_bar_width * clamp_double(last_volume_ / 100.0, 0.0, 1.0))),
-            10,
-            height,
-            0.72f,
-            0.72f,
-            0.72f);
+    std::string quality_name(PlaybackQualityMode value) const {
+        switch (value) {
+            case PlaybackQualityMode::HD_1080: return "1080p";
+            case PlaybackQualityMode::HD_720: return "720p";
+            case PlaybackQualityMode::LOW_320: return "360p";
+            default: return ui("auto");
+        }
+    }
+
+    void menu_input(Uint8 button, bool& running, bool paused) {
+        int delta = button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? 1 :
+                    button == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 0;
+        if (button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_Y) {
+            menu_row_ = -1;
+            return;
+        }
+        if (button == SDL_CONTROLLER_BUTTON_DPAD_UP) menu_row_ = (menu_row_ + 2) % 3;
+        if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) menu_row_ = (menu_row_ + 1) % 3;
+        if (delta && menu_row_ == 0 && qualities_.size() > 1) {
+            int index = std::find(qualities_.begin(), qualities_.end(), draft_.quality) - qualities_.begin();
+            int count = static_cast<int>(qualities_.size());
+            draft_.quality = qualities_[(index + count + delta) % count];
+        }
+        if (delta && menu_row_ == 1) {
+            int count = static_cast<int>(kSpeeds.size());
+            draft_.speed = (draft_.speed + count + delta) % count;
+        }
+        if (delta && menu_row_ == 2) {
+            int count = static_cast<int>(subtitles_.size()) + 1;
+            int index = 0;
+            for (int i = 1; i < count; ++i)
+                if (subtitles_[i - 1].label == draft_.caption) index = i;
+            index = (index + count + delta) % count;
+            draft_.caption = index ? subtitles_[index - 1].label : "";
+        }
+        if (button != SDL_CONTROLLER_BUTTON_B) return;
+        menu_row_ = -1;
+        if (draft_.quality != options_.quality) {
+            if (draft_.caption != options_.caption) draft_.cues.reset();
+            options_ = draft_;
+            options_.paused = paused;
+            options_.volume = last_volume_;
+            options_.position = last_time_pos_;
+            options_.restart = true;
+            running = false;
+            return;
+        }
+        double speed = kSpeeds[draft_.speed];
+        if (mpv_set_property(mpv_, "speed", MPV_FORMAT_DOUBLE, &speed) >= 0)
+            options_.speed = draft_.speed;
+        if (draft_.caption != options_.caption) {
+            options_.caption = draft_.caption;
+            cancel_caption_.store(true);
+            options_.cues.reset();
+            start_captions();
+        }
+        show_osd_message(ui("applied"));
+    }
+
+    void draw_settings(PlayerOverlay& p) {
+        p.box(0, 0, 1280, 720, 0, nvgRGBA(0, 0, 0, 128));
+        p.box(604, 126, 626, 468, 22, p.dark);
+        p.text(646, 180, 34, ui("settings"), p.white, 534);
+        std::array<std::string, 3> names{ui("quality"), ui("speed"), ui("captions")};
+        std::array<std::string, 3> values{
+            qualities_.size() > 1 ? quality_name(draft_.quality) : active_quality_label_,
+            kSpeedNames[draft_.speed],
+            subtitles_.empty() ? ui("none") : draft_.caption.empty() ? ui("off") : draft_.caption};
+        for (int i = 0; i < 3; i++) {
+            bool selected = i == menu_row_;
+            float y = 260 + 86 * i;
+            auto color = selected ? p.dark : p.white;
+            p.box(632, y - 38, 570, 76, 14, selected ? p.white : nvgRGB(42, 47, 60));
+            p.text(654, y, 24, names[i], color, 164);
+            bool adjustable = i == 1 || (i == 0 ? qualities_.size() > 1 : !subtitles_.empty());
+            if (adjustable) {
+                p.text(832, y, 27, "<", color, 26);
+                p.text(1160, y, 27, ">", color, 26);
+            }
+            p.text(1005, y, 25, values[i], color, 280, NVG_ALIGN_CENTER);
+        }
+        p.text(646, 501, 19, draft_.quality != options_.quality ? ui("reload") : ui("menu_hint"), p.soft, 550);
+        p.text(646, 550, 23, ui("apply"), p.white, 550);
+    }
+
+    void draw_caption(PlayerOverlay& p, bool raised) {
+        if (!options_.cues) return;
+        auto cue = options_.cues->text_at(last_time_pos_);
+        if (cue.empty()) return;
+        nvgFontSize(p.vg, 31);
+        NVGtextRow rows[3]{};
+        int count = nvgTextBreakLines(p.vg, cue.data(), cue.data() + cue.size(), 1020, rows, 3);
+        for (int i = 0; i < count; ++i) {
+            float y = (raised ? 496 : 644) - (count - i - 1) * 42;
+            float w = rows[i].width + 34;
+            p.box(640 - w / 2, y - 21, w, 42, 5, nvgRGBA(0, 0, 0, 210));
+            p.text(640, y, 31, std::string(rows[i].start, rows[i].end), p.white, 1040, NVG_ALIGN_CENTER);
+        }
+    }
+
+    void render_playback_osd(int width, int height) {
+        const auto now = Clock::now();
+        const bool preview = gesture_.scrubbing() || now < preview_until_;
+        const bool visible = should_draw_osd() || preview;
+        const bool waiting = buffering_ && !last_pause_state_ &&
+            now - buffering_since_ >= std::chrono::milliseconds(350);
+        if (!visible && menu_row_ < 0 && !waiting && !next_.seconds && options_.caption.empty()) return;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, width, height);
+        if (!tried_dialog_font_) init_dialog_font();
+        if (!dialog_vg_) {
+            if (visible || menu_row_ >= 0) {
+                auto msg = menu_row_ >= 0 ? "B BACK" : format_playback_time(last_time_pos_);
+                draw_text_line(48, height - 72, 3, height, msg, 1, 1, 1);
+            }
+            return;
+        }
+        PlayerOverlay p(dialog_vg_, height);
+        if (menu_row_ >= 0) {
+            draw_settings(p);
+            return;
+        }
+        if (!preview) draw_caption(p, visible);
+        if (visible) {
+            p.shade(0, 170, false);
+            p.shade(462, 258, true);
+            p.text(52, 57, 35, osd_title_, p.white, 930);
+            p.text(1228, 56, 23, active_quality_label_, p.white, 230, NVG_ALIGN_RIGHT);
+            if (is_temporary_osd_visible() && !osd_message_.empty())
+                p.text(53, 103, 23, osd_message_, p.soft, 840);
+            double position = gesture_.scrubbing() ? gesture_.target() : last_time_pos_;
+            p.playback_icon(last_pause_state_);
+            std::string time = active_is_live_ ? newpipe::tr("player/status/live")
+                : format_playback_time(position) + "  /  " + format_playback_time(last_duration_);
+            p.text(116, 586, 26, time, p.white, 400);
+            auto info = std::string(kSpeedNames[options_.speed]) + "     " + newpipe::tr("player/osd/volume",
+                static_cast<int>(std::lround(last_volume_))) + "%";
+            p.text(1228, 586, 23, info, p.white, 360, NVG_ALIGN_RIGHT);
+            p.box(52, 628, 1176, 7, 3, nvgRGBA(230, 235, 244, 84));
+            double duration = std::max(1.0, last_duration_);
+            double buffered = buffered_ratio().value_or(cache_time_ / duration);
+            p.box(52, 628, 1176 * clamp_double(buffered, 0, 1), 7, 3, nvgRGBA(255, 255, 255, 120));
+            float x = 52 + 1176 * (active_is_live_ ? 1 : clamp_double(position / duration, 0, 1));
+            p.box(52, 628, x - 52, 7, 3, p.accent);
+            p.box(x - 9, 622, 18, 18, 9, p.white);
+            p.text(52, 672, 21, newpipe::tr("player/osd_controls"), p.soft, 1176);
+            if (preview) {
+                float cx = std::clamp(x, 164.f, 1116.f);
+                double target = gesture_.scrubbing() ? gesture_.target() : preview_position_;
+                p.box(cx - 77, 499, 154, 45, 14, p.dark);
+                p.text(cx, 521, 24, format_playback_time(target), p.white, 148, NVG_ALIGN_CENTER);
+                preview_.draw(p.vg, target, last_duration_, cx - 120, 354, 240, 135);
+            }
+        }
+        if (next_.seconds > 0 && !preview) {
+            p.box(696, 146, 534, 156, 18, nvgRGBA(18, 23, 32, 241));
+            p.text(722, 181, 22, newpipe::tr("player/ui/next", next_.seconds), p.soft, 480);
+            p.text(722, 224, 26, request_.next_title, p.white, 480);
+            p.text(722, 268, 20, ui("next_hint"), p.soft, 480);
+        }
+        if (waiting && !gesture_.scrubbing()) p.spinner(640, 360, SDL_GetTicks() * .006f);
     }
 
     bool prepare_stream(std::string& error) {
@@ -985,11 +1176,23 @@ private:
             error,
             [this](const std::string& title, const std::string& detail) {
                 set_loading_status(translate_loading_text(title), translate_loading_text(detail));
-            });
+            }, options_.quality);
         if (!resolved.has_value()) {
             return false;
         }
 
+        preview_.set_spec(resolved->storyboard_spec);
+        subtitles_ = resolved->subtitle_tracks;
+        const auto preferred = SettingsStore::instance().settings().language == "ko" ? "ko" : "en";
+        std::stable_partition(subtitles_.begin(), subtitles_.end(),
+            [&](const auto& track) { return track.language == preferred; });
+        for (int h : resolved->available_heights) {
+            if (h == 1080) qualities_.push_back(PlaybackQualityMode::HD_1080);
+            if (h == 720) qualities_.push_back(PlaybackQualityMode::HD_720);
+            if (h == 360) qualities_.push_back(PlaybackQualityMode::LOW_320);
+        }
+        logf("player: heights=%zu captions=%zu preview=%d", qualities_.size() - 1,
+            subtitles_.size(), int(!resolved->storyboard_spec.empty()));
         active_url_ = resolved->stream_url;
         active_referer_ = resolved->referer;
         active_http_header_fields_ = resolved->http_header_fields;
@@ -1931,6 +2134,9 @@ private:
             return false;
         }
 
+        double speed = kSpeeds[options_.speed];
+        mpv_set_option(mpv_, "speed", MPV_FORMAT_DOUBLE, &speed);
+        mpv_set_option(mpv_, "volume", MPV_FORMAT_DOUBLE, &options_.volume);
         mpv_set_option_string(mpv_, "vo", "libmpv");
         mpv_set_option_string(mpv_, "hwdec", "auto-safe");
         mpv_set_option_string(mpv_, "profile", "sw-fast");
@@ -2133,9 +2339,14 @@ private:
         }
 
         fallback_attempted_ = true;
-        logf("player: retry with fallback quality=%s url=%s",
-             fallback_quality_label_.c_str(),
-             fallback_url_.c_str());
+        logf("player: retry with fallback quality=%s", fallback_quality_label_.c_str());
+        if (first_frame_rendered_ && !active_is_live_) {
+            request_.resume_seconds = last_time_pos_;
+            resume_pending_ = true;
+            options_.volume = last_volume_;
+            gesture_.cancel();
+            next_.seconds = 0;
+        }
         set_loading_status(
             newpipe::tr("player/loading/stream_720_failed"),
             newpipe::tr("player/loading/fallback_safe_stream"));
@@ -2191,21 +2402,28 @@ private:
 
         while (running) {
             SDL_Event event;
-            while (SDL_PollEvent(&event)) {
+            while (running && SDL_PollEvent(&event)) {
                 if (event.type == SDL_QUIT) {
                     running = false;
+                } else if (event.type == SDL_CONTROLLERBUTTONUP) {
+                    if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) release_seek(-1, force_redraw);
+                    if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) release_seek(1, force_redraw);
+                } else if (!has_game_controller_ && event.type == SDL_JOYBUTTONUP) {
+                    if (event.jbutton.button == 12) release_seek(-1, force_redraw);
+                    if (event.jbutton.button == 14) release_seek(1, force_redraw);
                 } else if (event.type == SDL_CONTROLLERBUTTONDOWN) {
                     handle_controller_button(event.cbutton.button, running, paused, force_redraw);
                 } else if (!has_game_controller_ && event.type == SDL_JOYBUTTONDOWN) {
                     handle_joy_button(event.jbutton.button, running, paused, force_redraw);
                 } else if (!has_game_controller_ && event.type == SDL_JOYHATMOTION) {
-                    handle_hat(event.jhat.value, force_redraw);
+                    if (!(event.jhat.value & (SDL_HAT_LEFT | SDL_HAT_RIGHT)))
+                        release_seek(gesture_.direction(), force_redraw);
+                    handle_hat(event.jhat.value, running, paused, force_redraw);
                 }
             }
 
-            if (mpv_events_pending_.exchange(false) && !drain_mpv_events()) {
-                running = false;
-            }
+            if (!running) break;
+            if (mpv_events_pending_.exchange(false) && !drain_mpv_events()) break;
 
             maybe_attach_external_audio();
 
@@ -2256,6 +2474,9 @@ private:
                 if (frame_ready) {
                     render_frame();
                     first_frame_rendered_ = true;
+                    if (options_.paused && !flag("pause")) toggle_pause(paused, force_redraw);
+                    if (exit_choice_ != ExitChoice::Hidden) pause_for_dialog();
+                    if (!options_.caption.empty()) start_captions();
                     log_startup("first-frame");
                     if (!hls_video_url_.empty()) {
                         logf("player: HLS video=%sx%s audio=%s", get_mpv_property_text("width").c_str(),
@@ -2278,7 +2499,9 @@ private:
                 continue;
             }
 
-            bool should_render = force_redraw || frame_ready || paused || osd_pinned_ || is_temporary_osd_visible();
+            update_playback(running, paused, force_redraw);
+            if (!running) break;
+            bool should_render = buffering_ || gesture_.scrubbing() || Clock::now() < preview_until_ || force_redraw || frame_ready || paused || osd_pinned_ || is_temporary_osd_visible();
             if (should_render) {
                 render_frame();
                 force_redraw = paused;
@@ -2291,25 +2514,82 @@ private:
         }
     }
 
+    enum class ExitChoice { Hidden, Continue, Exit };
+    ExitChoice exit_choice_ = ExitChoice::Hidden;
+    bool resume_on_cancel_ = false;
+    NVGcontext* dialog_vg_ = nullptr;
+    bool tried_dialog_font_ = false;
+
+    void pause_for_dialog() {
+        if (active_is_live_ || !first_frame_rendered_) return;
+        int paused = 0;
+        if (mpv_get_property(mpv_, "pause", MPV_FORMAT_FLAG, &paused) < 0 || paused) return;
+        int pause = 1;
+        resume_on_cancel_ = mpv_set_property(mpv_, "pause", MPV_FORMAT_FLAG, &pause) >= 0;
+    }
+
     void handle_controller_button(Uint8 button, bool& running, bool& paused, bool& force_redraw) {
-        if (std::chrono::steady_clock::now() < player_input_ready_at_) {
-            logf("player: ignored early controller button=%u", static_cast<unsigned int>(button));
-            return;
-        }
-        if (!first_frame_rendered_ && button == SDL_CONTROLLER_BUTTON_A) {
-            log_line("player: ignored pause during loading");
-            return;
-        }
-        logf("player: controller button=%u", static_cast<unsigned int>(button));
-        switch (button) {
-            case SDL_CONTROLLER_BUTTON_A:
+        if (std::chrono::steady_clock::now() < player_input_ready_at_) return;
+        // SDL names buttons by position. South is B and east is A on Switch.
+        constexpr auto back = SDL_CONTROLLER_BUTTON_A;
+        constexpr auto accept = SDL_CONTROLLER_BUTTON_B;
+        if (exit_choice_ != ExitChoice::Hidden) {
+            force_redraw = true;
+            if (button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) exit_choice_ = ExitChoice::Continue;
+            if (button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) exit_choice_ = ExitChoice::Exit;
+            if (button == accept && exit_choice_ == ExitChoice::Exit) {
+                log_line("player: exit confirmed");
                 running = false;
-                break;
-            case SDL_CONTROLLER_BUTTON_B:
+            } else if (button == back || button == accept) {
+                exit_choice_ = ExitChoice::Hidden;
+                if (resume_on_cancel_) {
+                    int resume = 0;
+                    mpv_set_property(mpv_, "pause", MPV_FORMAT_FLAG, &resume);
+                    resume_on_cancel_ = false;
+                }
+                refresh_osd_snapshot(true);
+                log_line("player: exit cancelled");
+            }
+            return;
+        }
+        if (menu_row_ >= 0) {
+            menu_input(button, running, paused);
+            force_redraw = true;
+            return;
+        }
+        if (next_.seconds && !gesture_.direction() && (button == back || button == accept)) {
+            if (button == accept) choose_next(running);
+            else {
+                next_.cancel();
+                force_redraw = true;
+                show_osd_message(ui("cancelled"));
+            }
+            return;
+        }
+        if (button != SDL_CONTROLLER_BUTTON_DPAD_LEFT && button != SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
+            gesture_.cancel();
+            preview_until_ = {};
+        }
+        if (button == back) {
+            next_.seconds = 0;
+            exit_choice_ = ExitChoice::Continue;
+            pause_for_dialog();
+            force_redraw = true;
+            log_line("player: exit dialog opened");
+            return;
+        }
+        if (!first_frame_rendered_) return;
+        switch (button) {
+            case accept:
                 toggle_pause(paused, force_redraw);
                 break;
-            case SDL_CONTROLLER_BUTTON_X:
-            case SDL_CONTROLLER_BUTTON_Y:
+            case SDL_CONTROLLER_BUTTON_Y: // Switch X
+                if (!dialog_vg_) return;
+                draft_ = options_;
+                menu_row_ = 0;
+                force_redraw = true;
+                break;
+            case SDL_CONTROLLER_BUTTON_X: // Switch Y
                 toggle_osd(force_redraw);
                 break;
             case SDL_CONTROLLER_BUTTON_DPAD_UP:
@@ -2319,10 +2599,12 @@ private:
                 change_volume(-5, force_redraw);
                 break;
             case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-                seek_relative(-kShortSeekSeconds, force_redraw);
-                break;
             case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-                seek_relative(kShortSeekSeconds, force_redraw);
+                if (active_is_live_ || !is_media_seekable() || last_duration_ <= 1) {
+                    show_osd_message(newpipe::tr(active_is_live_ ? "player/osd/seek_live" : "player/osd/seek_unavailable"));
+                } else {
+                    gesture_.begin(button == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 1, last_time_pos_, Clock::now());
+                }
                 break;
             case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
                 seek_relative(-kLongSeekSeconds, force_redraw);
@@ -2336,60 +2618,26 @@ private:
     }
 
     void handle_joy_button(Uint8 button, bool& running, bool& paused, bool& force_redraw) {
-        if (std::chrono::steady_clock::now() < player_input_ready_at_) {
-            logf("player: ignored early joystick button=%u", static_cast<unsigned int>(button));
-            return;
-        }
-        if (!first_frame_rendered_ && button == 0) {
-            log_line("player: ignored joystick pause during loading");
-            return;
-        }
-        logf("player: joystick button=%u", static_cast<unsigned int>(button));
-        switch (button) {
-            case 0:
-                running = false;
-                break;
-            case 1:
-                toggle_pause(paused, force_redraw);
-                break;
-            case 2:
-            case 3:
-                toggle_osd(force_redraw);
-                break;
-            case 13:
-                change_volume(5, force_redraw);
-                break;
-            case 15:
-                change_volume(-5, force_redraw);
-                break;
-            // HidNpadButton bit order: 6 L, 7 R, 12 Left, 14 Right.
-            case 12:
-                seek_relative(-kShortSeekSeconds, force_redraw);
-                break;
-            case 14:
-                seek_relative(kShortSeekSeconds, force_redraw);
-                break;
-            case 6:
-                seek_relative(-kLongSeekSeconds, force_redraw);
-                break;
-            case 7:
-                seek_relative(kLongSeekSeconds, force_redraw);
-                break;
-            default:
-                break;
-        }
+        // Preserve the existing SDL joystick layout and route all input through the modal.
+        static constexpr SDL_GameControllerButton buttons[] = {
+            SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B,
+            SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
+            SDL_CONTROLLER_BUTTON_INVALID, SDL_CONTROLLER_BUTTON_INVALID,
+            SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+            SDL_CONTROLLER_BUTTON_INVALID, SDL_CONTROLLER_BUTTON_INVALID,
+            SDL_CONTROLLER_BUTTON_INVALID, SDL_CONTROLLER_BUTTON_INVALID,
+            SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_UP,
+            SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
+        };
+        if (button < std::size(buttons) && buttons[button] != SDL_CONTROLLER_BUTTON_INVALID)
+            handle_controller_button(buttons[button], running, paused, force_redraw);
     }
 
-    void handle_hat(Uint8 hat_value, bool& force_redraw) {
-        if (hat_value & SDL_HAT_UP) {
-            change_volume(5, force_redraw);
-        } else if (hat_value & SDL_HAT_DOWN) {
-            change_volume(-5, force_redraw);
-        } else if (hat_value & SDL_HAT_LEFT) {
-            seek_relative(-kShortSeekSeconds, force_redraw);
-        } else if (hat_value & SDL_HAT_RIGHT) {
-            seek_relative(kShortSeekSeconds, force_redraw);
-        }
+    void handle_hat(Uint8 value, bool& running, bool& paused, bool& force_redraw) {
+        if (value & SDL_HAT_LEFT) handle_joy_button(12, running, paused, force_redraw);
+        else if (value & SDL_HAT_RIGHT) handle_joy_button(14, running, paused, force_redraw);
+        else if (value & SDL_HAT_UP) handle_joy_button(13, running, paused, force_redraw);
+        else if (value & SDL_HAT_DOWN) handle_joy_button(15, running, paused, force_redraw);
     }
 
     void toggle_pause(bool& paused, bool& force_redraw) {
@@ -2399,7 +2647,8 @@ private:
 
         const char* command[] = {"cycle", "pause", nullptr};
         mpv_command(mpv_, command);
-        paused = !paused;
+        paused = flag("pause");
+        options_.paused = paused;
         last_pause_state_ = paused;
         show_osd_message(
             paused ? newpipe::tr("player/status/paused")
@@ -2551,6 +2800,8 @@ private:
             return;
         }
 
+        completed_ = false;
+        defer_save_ = false;
         last_time_pos_ = target;
         osd_time_hold_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(600);
         show_osd_message(
@@ -2565,6 +2816,72 @@ private:
              limited ? 1 : 0);
     }
 
+    void init_dialog_font() {
+        tried_dialog_font_ = true;
+        dialog_vg_ = nvgCreateGLES2(NVG_ANTIALIAS);
+        if (!dialog_vg_) return;
+        auto font = [&](const char* name, PlSharedFontType type) {
+            PlFontData data{};
+            if (R_FAILED(plGetSharedFontByType(&data, type))) return -1;
+            return nvgCreateFontMem(dialog_vg_, name, static_cast<unsigned char*>(data.address), data.size, 0);
+        };
+        int base = font("dialog", PlSharedFontType_Standard);
+        int ko = font("ko", PlSharedFontType_KO);
+        logf("player: dialog fonts standard=%d ko=%d", base, ko);
+        const auto title = newpipe::tr("player/exit/title");
+        if (base < 0 || (ko < 0 && title.size() != SDL_utf8strlen(title.c_str()))) {
+            nvgDeleteGLES2(dialog_vg_);
+            dialog_vg_ = nullptr;
+        } else if (ko >= 0) {
+            nvgAddFallbackFontId(dialog_vg_, base, ko);
+        }
+    }
+
+    void render_exit_dialog(int width, int height) {
+        // mpv may leave an intermediate framebuffer or a different viewport bound.
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, width, height);
+        if (!tried_dialog_font_) init_dialog_font();
+        bool exiting = exit_choice_ == ExitChoice::Exit;
+        auto* vg = dialog_vg_;
+        if (!vg) {
+            // Still allow a safe choice when system fonts are unavailable.
+            auto line = [&](int y, const std::string& text) {
+                draw_text_line((width - measure_text_width(text, 4)) / 2, y, 4, height, text, 1, 1, 1);
+            };
+            fill_rect(width/2-300, height/2-100, 600, 200, height, 0.08f, 0.09f, 0.11f);
+            line(height/2-60, "EXIT PLAYER?");
+            line(height/2+20, exiting ? "CONTINUE    (EXIT)" : "(CONTINUE)    EXIT");
+            return;
+        }
+        nvgBeginFrame(vg, 1280, 720, height / 720.f);
+        auto box = [&](float x, float y, float w, float h, float radius, NVGcolor color) {
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, x, y, w, h, radius);
+            nvgFillColor(vg, color);
+            nvgFill(vg);
+        };
+        auto label = [&](float x, float y, float size, const std::string& text, NVGcolor color) {
+            nvgFontFace(vg, "dialog");
+            nvgFontSize(vg, size);
+            nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+            nvgFillColor(vg, color);
+            nvgText(vg, x, y, text.c_str(), nullptr);
+        };
+        box(0, 0, 1280, 720, 0, nvgRGBA(0, 0, 0, 155));
+        box(340, 224, 600, 272, 24, nvgRGB(28, 32, 40));
+        const auto white = nvgRGB(250, 251, 255);
+        label(640, 296, 36, newpipe::tr("player/exit/title"), white);
+        auto button = [&](int x, bool focused, const std::string& text) {
+            box(x, 354, 250, 74, 14, focused ? white : nvgRGB(51, 56, 67));
+            label(x + 125, 390, 28, text, focused ? nvgRGB(18, 22, 29) : white);
+        };
+        button(380, !exiting, newpipe::tr("player/exit/continue"));
+        button(650, exiting, newpipe::tr("player/exit/confirm"));
+        label(640, 461, 20, newpipe::tr("player/exit/hint"), nvgRGB(192, 199, 211));
+        nvgEndFrame(vg);
+    }
+
     void render_loading_screen(int phase) {
         int width = 1280;
         int height = 720;
@@ -2574,6 +2891,18 @@ private:
         glClearColor(0.02f, 0.02f, 0.02f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
+        if (!tried_dialog_font_) init_dialog_font();
+        if (dialog_vg_) {
+            if (exit_choice_ == ExitChoice::Hidden) {
+                auto [title, detail] = get_loading_status();
+                PlayerOverlay p(dialog_vg_, height);
+                p.spinner(640, 304, SDL_GetTicks() * .006f);
+                p.text(640, 397, 32, title, p.white, 1050, NVG_ALIGN_CENTER);
+                p.text(640, 446, 22, detail, p.soft, 1060, NVG_ALIGN_CENTER);
+            } else render_exit_dialog(width, height);
+            SDL_GL_SwapWindow(window_);
+            return;
+        }
         const int panel_w = width * 2 / 3;
         const int panel_h = height / 3;
         const int panel_x = (width - panel_w) / 2;
@@ -2624,6 +2953,7 @@ private:
                 0.65f);
         }
 
+        if (exit_choice_ != ExitChoice::Hidden) render_exit_dialog(width, height);
         SDL_GL_SwapWindow(window_);
         glFinish();
     }
@@ -2693,6 +3023,11 @@ private:
                         newpipe::tr("player/loading/following_playlist_redirect"));
                     continue;
                 }
+                if (end_file && end_file->reason == MPV_END_FILE_REASON_EOF && !active_is_live_) {
+                    completed_ = true;
+                    if (!next_.cancelled && request_.play_next && exit_choice_ == ExitChoice::Hidden && menu_row_ < 0)
+                        request_.play_next();
+                }
                 if (end_file && end_file->reason == MPV_END_FILE_REASON_ERROR) {
                     if (!first_frame_rendered_) {
                         std::string fallback_error;
@@ -2743,17 +3078,22 @@ private:
         };
 
         mpv_render_context_render(render_context_, params);
-        render_playback_osd(width, height);
+        if (exit_choice_ == ExitChoice::Hidden) render_playback_osd(width, height);
+        else render_exit_dialog(width, height);
         SDL_GL_SwapWindow(window_);
         mpv_render_context_report_swap(render_context_);
     }
 
     void cleanup() {
+        cancel_caption_.store(true);
         stop_stream_bridge();
         stop_audio_prefetch();
         destroy_mpv();
 
+        if (caption_thread_.joinable()) caption_thread_.join();
         if (gl_context_) {
+            preview_.shutdown(dialog_vg_);
+            if (dialog_vg_) nvgDeleteGLES2(dialog_vg_);
             SDL_GL_MakeCurrent(window_, nullptr);
             SDL_GL_DeleteContext(gl_context_);
             gl_context_ = nullptr;
@@ -2791,6 +3131,7 @@ private:
     }
 
     PlaybackRequest request_;
+    PlayerOptions& options_;
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_context_ = nullptr;
     mpv_handle* mpv_ = nullptr;
@@ -2872,7 +3213,7 @@ private:
     // so hold the OSD on the requested position instead of letting it snap back.
     std::chrono::steady_clock::time_point osd_time_hold_until_{};
     std::chrono::steady_clock::time_point player_input_ready_at_{};
-    std::string osd_title_ = clamp_text(uppercase_ascii(request_.title), 52);
+    std::string osd_title_ = request_.title;
     std::string osd_message_;
     double last_time_pos_ = 0.0;
     double last_duration_ = 0.0;
@@ -2883,8 +3224,16 @@ private:
 }  // namespace
 
 bool run_switch_player(const PlaybackRequest& request, std::string& error) {
-    SwitchPlayer player(request);
-    return player.run(error);
+    PlayerOptions options;
+    options.quality = SettingsStore::instance().settings().playback_quality;
+    PlaybackRequest current = request;
+    do {
+        options.restart = false;
+        SwitchPlayer player(current, options);
+        if (!player.run(error)) return false;
+        current.resume_seconds = options.position;
+    } while (options.restart);
+    return true;
 }
 
 }  // namespace newpipe

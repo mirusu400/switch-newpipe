@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mutex>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,8 @@ public:
     bool is_favorite(const std::string& url);
 
     bool add_history(const StreamItem& item, std::string* error_message = nullptr);
+    double resume_seconds(const std::string& url);
+    bool save_progress(const std::string& url, double position, double duration, bool completed);
     bool toggle_favorite(
         const StreamItem& item,
         bool* is_now_favorite = nullptr,
@@ -34,10 +37,12 @@ private:
 
     bool ensure_loaded(std::string* error_message);
     bool persist(std::string* error_message);
+    bool persist_progress_locked() const;
 
     mutable std::mutex mutex_;
     bool loaded_ = false;
     std::vector<StreamItem> history_items_;
+    std::map<std::string, double> progress_;
     std::vector<StreamItem> favorite_items_;
 };
 

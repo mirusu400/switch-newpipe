@@ -1,6 +1,7 @@
 #include "newpipe/library_store.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 
@@ -14,6 +15,15 @@ using nlohmann::json;
 
 constexpr size_t kHistoryLimit = 120;
 constexpr size_t kFavoriteLimit = 200;
+constexpr double kMinimumResumeSeconds = 5.0;
+
+const char* progress_path() {
+#ifdef __SWITCH__
+    return "sdmc:/switch/switch_newpipe_resume.json";
+#else
+    return "switch_newpipe_resume.json";
+#endif
+}
 
 json serialize_stream_item(const StreamItem& item) {
     return {
@@ -71,10 +81,11 @@ bool write_text_file(const std::string& path, const std::string& contents) {
     }
 
     output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    output.close();
     return output.good();
 }
 
-void upsert_front(std::vector<StreamItem>& items, const StreamItem& item, size_t limit) {
+std::string upsert_front(std::vector<StreamItem>& items, const StreamItem& item, size_t limit) {
     items.erase(
         std::remove_if(items.begin(), items.end(), [&item](const StreamItem& existing) {
             return !item.url.empty() && existing.url == item.url;
@@ -82,8 +93,11 @@ void upsert_front(std::vector<StreamItem>& items, const StreamItem& item, size_t
         items.end());
     items.insert(items.begin(), item);
     if (items.size() > limit) {
+        const auto evicted = items[limit].url;
         items.resize(limit);
+        return evicted;
     }
+    return {};
 }
 
 }  // namespace
@@ -110,6 +124,7 @@ bool LibraryStore::load(std::string* error_message) {
         return true;
     }
 
+    this->progress_.clear();
     std::string raw;
     if (!read_text_file(default_library_store_path(), raw)) {
         this->loaded_ = true;
@@ -139,6 +154,23 @@ bool LibraryStore::load(std::string* error_message) {
         this->favorite_items_.push_back(deserialize_stream_item(node));
     }
 
+    // Keep small checkpoints separate so periodic saves never rewrite the full
+    // history and favorites. Missing or corrupt progress leaves both intact.
+    if (read_text_file(progress_path(), raw)) {
+        const json saved = json::parse(raw, nullptr, false);
+        if (saved.is_object()) {
+            for (const auto& item : this->history_items_) {
+                if (item.is_live || item.url.empty()) continue;
+                const auto it = saved.find(item.url);
+                if (it != saved.end() && it->is_number()) {
+                    const double seconds = it->get<double>();
+                    if (seconds >= kMinimumResumeSeconds && std::isfinite(seconds))
+                        this->progress_[item.url] = seconds;
+                }
+            }
+        }
+    }
+
     this->loaded_ = true;
     if (error_message) {
         error_message->clear();
@@ -153,6 +185,7 @@ bool LibraryStore::load(std::string* error_message) {
 bool LibraryStore::reload(std::string* error_message) {
     std::lock_guard<std::mutex> lock(this->mutex_);
     this->loaded_ = false;
+    this->progress_.clear();
     this->history_items_.clear();
     this->favorite_items_.clear();
     if (error_message) {
@@ -191,11 +224,44 @@ bool LibraryStore::add_history(const StreamItem& item, std::string* error_messag
 
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
-        upsert_front(this->history_items_, item, kHistoryLimit);
+        const auto evicted = upsert_front(this->history_items_, item, kHistoryLimit);
+        auto erased = progress_.erase(evicted);
+        if (item.is_live) erased += progress_.erase(item.url);
+        if (erased && !persist_progress_locked()) log_line("library: progress pruning failed");
     }
 
     logf("library: add history url=%s", item.url.c_str());
     return this->persist(error_message);
+}
+
+double LibraryStore::resume_seconds(const std::string& url) {
+    if (url.empty() || !load()) return 0.0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = progress_.find(url);
+    return it == progress_.end() ? 0.0 : it->second;
+}
+
+bool LibraryStore::save_progress(const std::string& url, double position, double duration, bool completed) {
+    if (url.empty() || !load()) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!completed) {
+        // A failed startup or a missing position must not erase a known good checkpoint.
+        if (!std::isfinite(position) || position < kMinimumResumeSeconds) return true;
+        const bool near_end = std::isfinite(duration) && duration > 0.0
+            && duration - position <= std::min(10.0, duration * 0.05);
+        if (!near_end) {
+            if (std::none_of(history_items_.begin(), history_items_.end(),
+                    [&](const StreamItem& item) { return !item.is_live && item.url == url; }))
+                return false;
+            progress_[url] = std::floor(position);
+            return persist_progress_locked();
+        }
+    }
+    return progress_.erase(url) == 0 || persist_progress_locked();
+}
+
+bool LibraryStore::persist_progress_locked() const {
+    return write_text_file(progress_path(), json(progress_).dump());
 }
 
 bool LibraryStore::toggle_favorite(
@@ -234,11 +300,16 @@ bool LibraryStore::clear_history(std::string* error_message) {
         return false;
     }
 
+    bool cleared;
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
         this->history_items_.clear();
+        this->progress_.clear();
+        cleared = persist_progress_locked();
     }
-    return this->persist(error_message);
+    if (!persist(error_message)) return false;
+    if (!cleared && error_message) *error_message = "Could not clear playback progress";
+    return cleared;
 }
 
 bool LibraryStore::clear_favorites(std::string* error_message) {

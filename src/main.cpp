@@ -142,19 +142,23 @@ int main(int argc, char* argv[]) {
             }
 
 #if defined(__SWITCH__)
-            const auto pending_playback = newpipe::take_pending_playback();
+            auto pending_playback = newpipe::take_pending_playback();
             if (!pending_playback.has_value()) {
                 break;
             }
 
-            newpipe::logf("main: launch player title=%s", pending_playback->title.c_str());
-            std::string playback_error;
-            if (!newpipe::run_switch_player(*pending_playback, playback_error)) {
-                newpipe::logf("main: player failed error=%s", playback_error.c_str());
-                newpipe::set_last_playback_error(playback_error.empty() ? "unknown error" : playback_error);
-            } else {
+            // Finish tearing down SDL/mpv before advancing to the next item.
+            do {
+                newpipe::logf("main: launch player title=%s", pending_playback->title.c_str());
+                std::string playback_error;
+                if (!newpipe::run_switch_player(*pending_playback, playback_error)) {
+                    newpipe::logf("main: player failed error=%s", playback_error.c_str());
+                    newpipe::set_last_playback_error(playback_error.empty() ? "unknown error" : playback_error);
+                    break;
+                }
                 newpipe::log_line("main: player finished");
-            }
+                pending_playback = newpipe::take_pending_playback();
+            } while (pending_playback);
             continue;
 #else
             break;

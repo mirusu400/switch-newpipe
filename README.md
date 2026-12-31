@@ -51,11 +51,12 @@
 | Button | Action |
 |--------|--------|
 | `A` | Pause / Resume |
-| `B` | Exit player |
+| `B` | Confirm exit, dismiss a menu or cancel the next video |
 | `Up / Down` | Volume |
-| `Left / Right` | Seek 10 seconds |
+| `Left / Right` | Tap to seek 10 seconds or hold to preview and release to seek |
 | `LB / RB` | Seek 60 seconds |
-| `X / Y` | Toggle OSD overlay |
+| `X` | Quality, playback speed and subtitles |
+| `Y` | Pin or unpin playback information |
 
 On progressive and UMP streams you can only seek inside the part that has already
 been downloaded; the OSD progress bar shows that range and the reachable limit.

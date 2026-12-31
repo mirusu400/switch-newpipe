@@ -262,7 +262,7 @@ void SubscriptionsTab::playStream(const newpipe::StreamItem& item) {
     newpipe::logf("subscriptions: playStream url=%s", item.url.c_str());
     // A watch URL is enough for the player. Keep detail requests on Y.
     const auto detail = item.url.empty() ? service_.get_stream_detail(item.url) : std::nullopt;
-    const auto request = newpipe::build_playback_request(item, detail);
+    const auto request = newpipe::build_playback_request(item, detail, items_);
     if (!request.has_value()) {
         this->openStream(item);
         return;

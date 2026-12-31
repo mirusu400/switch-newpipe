@@ -142,7 +142,7 @@ void SearchTab::playStream(const newpipe::StreamItem& item) {
     }
     newpipe::logf("search: playStream url=%s", item.url.c_str());
     const auto detail = service_.get_stream_detail(item.url);
-    const auto request = newpipe::build_playback_request(item, detail);
+    const auto request = newpipe::build_playback_request(item, detail, items_);
     if (!request.has_value()) {
         openStream(item);
         return;

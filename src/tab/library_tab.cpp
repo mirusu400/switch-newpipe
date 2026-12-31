@@ -133,7 +133,7 @@ void LibraryTab::playStream(const newpipe::StreamItem& item) {
         return;
     }
     const auto detail = this->service_.get_stream_detail(item.url);
-    const auto request = newpipe::build_playback_request(item, detail);
+    const auto request = newpipe::build_playback_request(item, detail, items_);
     if (!request.has_value()) {
         this->openStream(item);
         return;

@@ -35,9 +35,9 @@ test-ump: $(HOST_BUILD_DIR)/ump_test
 test-hls: $(HOST_BUILD_DIR)/hls_test
 	$(HOST_BUILD_DIR)/hls_test
 
-$(HOST_BUILD_DIR)/hls_test: tests/hls_test.cpp $(filter-out src/host/main.cpp,$(HOST_CXX_SRCS)) $(QJS_OBJS)
+$(HOST_BUILD_DIR)/hls_test: tests/hls_test.cpp include/newpipe/webvtt.hpp include/newpipe/youtube_resolver.hpp $(filter-out src/host/main.cpp,$(HOST_CXX_SRCS)) $(QJS_OBJS)
 	mkdir -p $(HOST_BUILD_DIR)
-	$(HOST_CXX) $(HOST_CXXFLAGS) $^ -o $@ $(HOST_LDLIBS)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $(filter-out %.hpp,$^) -o $@ $(HOST_LDLIBS)
 
 $(HOST_BUILD_DIR)/ump_test: tests/ump_test.cpp src/common/ump.cpp include/newpipe/ump.hpp
 	mkdir -p $(HOST_BUILD_DIR)
@@ -53,3 +53,28 @@ $(HOST_BIN): $(HOST_CXX_SRCS) $(QJS_OBJS)
 
 clean-host:
 	rm -rf $(HOST_BUILD_DIR)
+
+.PHONY: test-playback
+test-playback: $(HOST_BUILD_DIR)/playback_test
+	$(HOST_BUILD_DIR)/playback_test
+
+$(HOST_BUILD_DIR)/playback_test: tests/playback_test.cpp src/common/runtime.cpp src/common/library_store.cpp src/common/log.cpp \
+		include/newpipe/switch_player.hpp include/newpipe/playback_helper.hpp include/newpipe/library_store.hpp \
+		include/newpipe/models.hpp include/newpipe/runtime.hpp
+	mkdir -p $(HOST_BUILD_DIR)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $(filter %.cpp,$^) -o $@ -pthread
+
+.PHONY: test-storyboard test-controls
+test-storyboard: $(HOST_BUILD_DIR)/storyboard_test
+	$<
+
+$(HOST_BUILD_DIR)/storyboard_test: tests/storyboard_test.cpp src/common/storyboard.cpp include/newpipe/storyboard.hpp
+	mkdir -p $(HOST_BUILD_DIR)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $(filter %.cpp,$^) -o $@
+
+test-controls: $(HOST_BUILD_DIR)/playback_controls_test
+	$<
+
+$(HOST_BUILD_DIR)/playback_controls_test: tests/playback_controls_test.cpp include/newpipe/playback_controls.hpp
+	mkdir -p $(HOST_BUILD_DIR)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $< -o $@

@@ -23,16 +23,17 @@ namespace {
 
 using nlohmann::json;
 
-// Only the playback resolver uses this projection. The catalog still needs
-// videoDetails and metadata for the separate detail screen.
-constexpr const char* kPlayerApiUrl =
+// Keep captions and storyboard metadata in the existing player requests. No
+// transcript or image is downloaded until the user chooses the feature.
+const std::string kPlayerProjection =
     "https://www.youtube.com/youtubei/v1/player?prettyPrint=false&fields="
-    "playabilityStatus(status,reason),streamingData("
+    "playabilityStatus(status,reason),videoDetails(isLive),"
+    "captions(playerCaptionsTracklistRenderer(captionTracks(baseUrl,name,languageCode,kind))),"
+    "storyboards(playerStoryboardSpecRenderer(spec)),streamingData(";
+const std::string kPlayerApiUrl = kPlayerProjection +
     "formats(itag,url,mimeType,height,qualityLabel),"
     "adaptiveFormats(itag,url,mimeType,height,bitrate),dashManifestUrl,hlsManifestUrl)";
-constexpr const char* kHlsPlayerApiUrl =
-    "https://www.youtube.com/youtubei/v1/player?prettyPrint=false&fields="
-    "playabilityStatus(status,reason),streamingData(hlsManifestUrl)";
+const std::string kHlsPlayerApiUrl = kPlayerProjection + "hlsManifestUrl)";
 constexpr const char* kAndroidUserAgent =
     "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip";
 #ifdef __SWITCH__
@@ -89,6 +90,52 @@ std::optional<std::string> find_query_value(const std::string& url, const std::s
 
         search_from = pos + 1;
     }
+}
+
+std::string webvtt_url(std::string url) {
+    // Replace the Android response's existing fmt=srv3 in place. A second
+    // fmt parameter is ignored and would give the player XML instead of VTT.
+    if (url.rfind("https://www.youtube.com/api/timedtext?", 0) != 0
+        || url.find_first_of(" \r\n\t#") != std::string::npos || url.find('\0') != std::string::npos)
+        return {};
+    for (size_t pos = url.find('?'); pos != std::string::npos; pos = url.find('&', pos + 1)) {
+        if (url.compare(pos + 1, 4, "fmt=") != 0) continue;
+        const size_t start = pos + 5;
+        url.replace(start, url.find('&', start) - start, "vtt");
+        return url;
+    }
+    return url + "&fmt=vtt";
+}
+
+void collect_player_metadata(const json& root, ResolvedPlayback& metadata) {
+    const json::json_pointer story("/storyboards/playerStoryboardSpecRenderer/spec");
+    if (metadata.storyboard_spec.empty() && root.contains(story) && root.at(story).is_string())
+        metadata.storyboard_spec = root.at(story).get<std::string>();
+    const json::json_pointer captions("/captions/playerCaptionsTracklistRenderer/captionTracks");
+    if (!metadata.subtitle_tracks.empty() || !root.contains(captions) || !root.at(captions).is_array())
+        return;
+    for (const auto& track : root.at(captions)) {
+        SubtitleTrack item;
+        item.language = get_string(track, "languageCode");
+        item.url = webvtt_url(get_string(track, "baseUrl"));
+        if (item.language.empty() || item.url.empty()) continue;
+        item.auto_generated = get_string(track, "kind") == "asr";
+        const auto name = track.find("name");
+        if (name != track.end()) {
+            item.label = get_string(*name, "simpleText");
+            const auto runs = name->find("runs");
+            if (item.label.empty() && runs != name->end() && runs->is_array())
+                for (const auto& run : *runs) item.label += get_string(run, "text");
+        }
+        if (item.label.empty()) item.label = item.language;
+        metadata.subtitle_tracks.push_back(std::move(item));
+    }
+}
+
+void add_height(std::vector<int>& heights, int height) {
+    if (height != 360 && height != 720 && height != 1080) return;
+    auto pos = std::lower_bound(heights.begin(), heights.end(), height, std::greater<int>());
+    if (pos == heights.end() || *pos != height) heights.insert(pos, height);
 }
 
 std::optional<std::string> extract_path_video_id(
@@ -576,6 +623,7 @@ std::optional<MediaEntry> pick_preferred_media_entry(
 }
 
 struct SelectedHlsPlayback {
+    std::vector<int> heights;
     bool direct = false;
     std::string video_url;
     std::string audio_url;
@@ -599,6 +647,7 @@ std::optional<SelectedHlsPlayback> pick_preferred_hls_playback(
     }
 
     std::vector<MediaEntry> media_entries;
+    SelectedHlsPlayback result;
     std::string selected_stream_inf;
     std::string selected_uri;
     std::string selected_audio_group;
@@ -633,6 +682,7 @@ std::optional<SelectedHlsPlayback> pick_preferred_hls_playback(
 
         const int height = extract_resolution_height(current);
         const std::string candidate_uri = absolutize_url(manifest_url, lines[i + 1]);
+        if (candidate_uri.rfind("https://", 0) == 0) add_height(result.heights, height);
         auto choose_candidate = [&]() {
             selected_stream_inf = current;
             selected_uri = candidate_uri;
@@ -667,7 +717,6 @@ std::optional<SelectedHlsPlayback> pick_preferred_hls_playback(
         return std::nullopt;
     }
 
-    SelectedHlsPlayback result;
     result.video_url = selected_uri;
     result.bitrate = selected_bitrate;
     result.selected_height = selected_height;
@@ -700,6 +749,7 @@ std::optional<ResolvedPlayback> resolve_visionos_hls_playback(
     const std::string& video_id,
     const std::string& visitor_data,
     int preferred_height,
+    ResolvedPlayback& metadata,
     std::string& error_message) {
     const int requested_height = preferred_height;
     const auto root = fetch_player_response(
@@ -728,6 +778,7 @@ std::optional<ResolvedPlayback> resolve_visionos_hls_playback(
         return std::nullopt;
     }
 
+    collect_player_metadata(*root, metadata);
     const json streaming = root->value("streamingData", json::object());
     const std::string hls_manifest_url = get_string(streaming, "hlsManifestUrl");
     if (hls_manifest_url.empty()) {
@@ -750,6 +801,7 @@ std::optional<ResolvedPlayback> resolve_visionos_hls_playback(
 
     ResolvedPlayback result;
     result.stream_url = hls_manifest_url;
+    result.available_heights = selected_playback->heights;
     const auto details = root->find("videoDetails");
     result.is_live = details != root->end() && details->is_object()
         && details->contains("isLive") && details->at("isLive") == true;
@@ -824,9 +876,16 @@ void YouTubeResolver::apply_throttle_transform(ResolvedPlayback& playback) {
 std::optional<ResolvedPlayback> YouTubeResolver::resolve(
     const std::string& url,
     std::string& error_message,
-    ResolverStatusCallback on_status) {
-    auto result = resolve_internal(url, error_message, on_status);
+    ResolverStatusCallback on_status,
+    std::optional<PlaybackQualityMode> quality_override) {
+    const auto quality = quality_override ? *quality_override : SettingsStore::instance().settings().playback_quality;
+    ResolvedPlayback metadata;
+    auto result = resolve_internal(url, error_message, on_status, quality, metadata);
     if (result.has_value()) {
+        // Prefer the actual HLS renditions over estimates from Android formats.
+        if (result->hls_bitrate == 0) result->available_heights = std::move(metadata.available_heights);
+        if (!result->is_live) result->storyboard_spec = std::move(metadata.storyboard_spec);
+        result->subtitle_tracks = std::move(metadata.subtitle_tracks);
         apply_throttle_transform(*result);
     }
     return result;
@@ -835,7 +894,9 @@ std::optional<ResolvedPlayback> YouTubeResolver::resolve(
 std::optional<ResolvedPlayback> YouTubeResolver::resolve_internal(
     const std::string& url,
     std::string& error_message,
-    ResolverStatusCallback on_status) {
+    ResolverStatusCallback on_status,
+    PlaybackQualityMode quality,
+    ResolvedPlayback& metadata) {
     const auto video_id = extract_video_id(url);
     if (!video_id.has_value()) {
         error_message = "not a supported YouTube URL";
@@ -843,15 +904,13 @@ std::optional<ResolvedPlayback> YouTubeResolver::resolve_internal(
     }
 
     report_status(on_status, "RESOLVING YOUTUBE STREAM", "CONTACTING PLAYER API");
-    const AppSettings settings = SettingsStore::instance().settings();
-    const int preferred_height = preferred_height_for_quality(settings.playback_quality);
+    const int preferred_height = preferred_height_for_quality(quality);
     // Low quality (<=360p) is served most reliably by the muxed progressive
     // stream (itag 18), which is small and throttle-free. Higher qualities go
     // through the adaptive/HLS path so we can reach 720p and 1080p.
     const bool prefer_progressive_first = preferred_height <= 360;
-    const bool allow_adaptive = preferred_height >= 720;
     logf("youtube: quality mode=%d preferred_height=%d",
-         static_cast<int>(settings.playback_quality),
+         static_cast<int>(quality),
          preferred_height);
 
     const auto root = fetch_player_response(
@@ -870,17 +929,29 @@ std::optional<ResolvedPlayback> YouTubeResolver::resolve_internal(
         return std::nullopt;
     }
 
+    collect_player_metadata(*root, metadata);
     const json streaming = root->value("streamingData", json::object());
+    for (const auto* key : {"formats", "adaptiveFormats"}) {
+        const auto formats = streaming.find(key);
+        if (formats == streaming.end() || !formats->is_array()) continue;
+        for (const auto& format : *formats) {
+            if (get_string(format, "mimeType").find("video/mp4") != std::string::npos
+                && !get_string(format, "url").empty() && format.contains("height")
+                && format.at("height").is_number_integer())
+                add_height(metadata.available_heights, format.at("height").get<int>());
+        }
+    }
     report_status(on_status, "RESOLVING YOUTUBE STREAM", "SELECTING PLAYABLE FORMAT");
-    const auto progressive_playback = build_progressive_playback(
-        pick_preferred_format(streaming.value("formats", json::array()), preferred_height),
-        *video_id);
+    const auto progressive = pick_preferred_format(streaming.value("formats", json::array()), preferred_height);
+    const auto progressive_playback = build_progressive_playback(progressive, *video_id);
 
-    if (prefer_progressive_first && progressive_playback.has_value()) {
+    if (prefer_progressive_first && progressive_playback && progressive->value("height", 0) <= preferred_height) {
         return progressive_playback;
     }
 
-    if (allow_adaptive) {
+    // If the low-resolution progressive stream is missing, look for 360p in
+    // the HLS master too, rather than silently opening a 720p-only itag 22.
+    {
         const auto adaptive_playback =
             build_adaptive_split_playback(
                 streaming.value("adaptiveFormats", json::array()), *video_id, preferred_height);
@@ -895,8 +966,10 @@ std::optional<ResolvedPlayback> YouTubeResolver::resolve_internal(
         std::string vision_error;
         if (!visitor_data.empty()) {
             if (const auto vision_playback = resolve_visionos_hls_playback(
-                    client_, *video_id, visitor_data, preferred_height, vision_error)) {
+                    client_, *video_id, visitor_data, preferred_height, metadata, vision_error)) {
                 auto result = *vision_playback;
+                if (progressive_playback && progressive->value("height", 0) == 360)
+                    add_height(result.available_heights, 360);
                 // Fallback: progressive (ratebypass=yes, no throttle) > adaptive.
                 if (progressive_playback.has_value()) {
                     result.fallback_stream_url = progressive_playback->stream_url;
@@ -941,6 +1014,7 @@ std::optional<ResolvedPlayback> YouTubeResolver::resolve_internal(
                 android_vr_player_headers(),
                 ump_error);
             if (vr_root.has_value()) {
+                collect_player_metadata(*vr_root, metadata);
                 const json vr_streaming =
                     vr_root->value("streamingData", json::object());
                 auto ump_playback = build_adaptive_split_playback(
@@ -988,13 +1062,8 @@ std::optional<ResolvedPlayback> YouTubeResolver::resolve_internal(
         }
     }
 
-    if (progressive_playback.has_value()) {
-        return progressive_playback;
-    }
-
     const std::string dash_manifest_url = get_string(streaming, "dashManifestUrl");
-    if (allow_adaptive
-        && !dash_manifest_url.empty()
+    if (!dash_manifest_url.empty()
         && has_preferred_adaptive_mp4(
                streaming.value("adaptiveFormats", json::array()), preferred_height)) {
         ResolvedPlayback result;
@@ -1002,10 +1071,6 @@ std::optional<ResolvedPlayback> YouTubeResolver::resolve_internal(
         result.referer = "https://www.youtube.com/watch?v=" + *video_id;
         result.quality_label = std::to_string(preferred_height) + "p DASH";
         return result;
-    }
-
-    if (progressive_playback.has_value()) {
-        return progressive_playback;
     }
 
     const std::string hls_manifest_url = get_string(streaming, "hlsManifestUrl");

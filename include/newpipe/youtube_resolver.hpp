@@ -3,6 +3,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "newpipe/http_client.hpp"
 #include "newpipe/throttling_decrypter.hpp"
@@ -20,6 +21,13 @@ enum class PlaybackQualityMode {
 // Resolves a quality mode to a target video height. BEST inspects the Switch
 // operation mode (docked -> 1080p, handheld -> 720p); on host it targets 1080p.
 int preferred_height_for_quality(PlaybackQualityMode mode);
+
+struct SubtitleTrack {
+    std::string label;
+    std::string language;
+    std::string url; // WebVTT. May contain a signed query, never log it.
+    bool auto_generated = false;
+};
 
 struct ResolvedPlayback {
     std::string stream_url;
@@ -41,6 +49,10 @@ struct ResolvedPlayback {
     std::string fallback_external_audio_url;
     bool use_ump = false;
     bool is_live = false;
+    // Supported menu heights observed in this video's response, highest first.
+    std::vector<int> available_heights;
+    std::vector<SubtitleTrack> subtitle_tracks;
+    std::string storyboard_spec;
 };
 
 using ResolverStatusCallback = std::function<void(const std::string&, const std::string&)>;
@@ -52,7 +64,8 @@ public:
     std::optional<ResolvedPlayback> resolve(
         const std::string& url,
         std::string& error_message,
-        ResolverStatusCallback on_status = {});
+        ResolverStatusCallback on_status = {},
+        std::optional<PlaybackQualityMode> quality_override = std::nullopt);
 
     static bool is_youtube_url(const std::string& url);
     static std::optional<std::string> extract_video_id(const std::string& url);
@@ -64,7 +77,9 @@ private:
     std::optional<ResolvedPlayback> resolve_internal(
         const std::string& url,
         std::string& error_message,
-        ResolverStatusCallback on_status);
+        ResolverStatusCallback on_status,
+        PlaybackQualityMode quality,
+        ResolvedPlayback& metadata);
 
     HttpsHttpClient owned_client_;
     HttpClient* client_ = nullptr;

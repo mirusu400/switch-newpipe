@@ -205,7 +205,7 @@ void HomeTab::playStream(const newpipe::StreamItem& item) {
     }
     newpipe::logf("home: playStream url=%s", item.url.c_str());
     const auto detail = item.url.empty() ? service_.get_stream_detail(item.url) : std::nullopt;
-    const auto request = newpipe::build_playback_request(item, detail);
+    const auto request = newpipe::build_playback_request(item, detail, items_);
     if (!request.has_value()) {
         openStream(item);
         return;
