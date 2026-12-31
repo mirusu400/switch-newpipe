@@ -75,6 +75,6 @@ $(HOST_BUILD_DIR)/storyboard_test: tests/storyboard_test.cpp src/common/storyboa
 test-controls: $(HOST_BUILD_DIR)/playback_controls_test
 	$<
 
-$(HOST_BUILD_DIR)/playback_controls_test: tests/playback_controls_test.cpp include/newpipe/playback_controls.hpp
+$(HOST_BUILD_DIR)/playback_controls_test: tests/playback_controls_test.cpp include/newpipe/playback_controls.hpp include/newpipe/player_options.hpp
 	mkdir -p $(HOST_BUILD_DIR)
 	$(HOST_CXX) $(HOST_CXXFLAGS) $< -o $@

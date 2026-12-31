@@ -331,6 +331,7 @@ bool AuthStore::load(std::string* error_message) {
     if (!read_text_file(default_auth_session_path(), raw)) {
         this->loaded_ = true;
         this->session_ = {};
+        ++revision_;
         if (error_message) {
             error_message->clear();
         }
@@ -347,6 +348,7 @@ bool AuthStore::load(std::string* error_message) {
     }
 
     this->session_ = *session;
+    ++revision_;
     this->loaded_ = true;
     if (error_message) {
         error_message->clear();
@@ -359,10 +361,16 @@ bool AuthStore::reload(std::string* error_message) {
     std::lock_guard<std::mutex> lock(this->mutex_);
     this->loaded_ = false;
     this->session_ = {};
+    ++revision_;
     if (error_message) {
         error_message->clear();
     }
     return true;
+}
+
+size_t AuthStore::revision() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return revision_;
 }
 
 AuthSession AuthStore::session() const {
@@ -391,6 +399,7 @@ bool AuthStore::update_from_cookie_header(
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
         this->session_ = *session;
+        ++revision_;
         this->loaded_ = true;
     }
 
@@ -428,6 +437,7 @@ bool AuthStore::import_from_file(const std::string& file_path, std::string* erro
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
         this->session_ = *session;
+        ++revision_;
         this->loaded_ = true;
     }
 
@@ -446,6 +456,7 @@ bool AuthStore::clear(std::string* error_message) {
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
         this->session_ = {};
+        ++revision_;
         this->loaded_ = true;
     }
 

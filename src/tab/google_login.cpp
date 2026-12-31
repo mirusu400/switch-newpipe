@@ -64,7 +64,8 @@ void SubscriptionsTab::onHide() {
 }
 
 void SubscriptionsTab::onShow() {
-    if (restoreOnShow_ || revision_ != Google::revision()) {
+    if (restoreOnShow_ || revision_ != Google::revision() ||
+        cookieRevision_ != newpipe::AuthStore::instance().revision()) {
         restoreOnShow_ = false;
         refresh();
     }

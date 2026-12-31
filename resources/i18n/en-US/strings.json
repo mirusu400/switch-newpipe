@@ -267,6 +267,7 @@
       "locked": "OSD LOCKED",
       "audio_download_failed": "AUDIO DOWNLOAD FAILED",
       "audio_attach_failed": "AUDIO ATTACH FAILED",
+      "quality_restored": "Quality change failed. Restored previous quality.",
       "playback_ready": "PLAYBACK READY",
       "volume": "VOLUME {}",
       "seek": "SEEK {} / {}",

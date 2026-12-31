@@ -40,6 +40,7 @@
 #include "newpipe/player_overlay.hpp"
 #include "newpipe/player_asset.hpp"
 #include "newpipe/playback_controls.hpp"
+#include "newpipe/player_options.hpp"
 #include "newpipe/settings_store.hpp"
 #include "newpipe/seek_preview.hpp"
 #include "newpipe/webvtt.hpp"
@@ -63,17 +64,6 @@ constexpr size_t kInitialStreamBufferBytes = 512 * 1024;
 constexpr std::array<double, 7> kSpeeds{0.5, 0.75, 1, 1.25, 1.5, 1.75, 2};
 constexpr std::array<const char*, 7> kSpeedNames{"0.5x", "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x"};
 
-struct PlayerOptions {
-    PlaybackQualityMode quality = PlaybackQualityMode::BEST;
-    int speed = 2;
-    std::string caption;
-    // Keep the current VOD's cues across a quality change.
-    std::shared_ptr<const WebVtt> cues;
-    double volume = 100;
-    bool paused = false;
-    bool restart = false;
-    double position = 0;
-};
 constexpr double kLongSeekSeconds = 60.0;
 
 std::string translate_loading_text(const std::string& value) {
@@ -466,8 +456,9 @@ const char* end_reason_to_string(mpv_end_file_reason reason) {
 
 class SwitchPlayer {
 public:
-    SwitchPlayer(const PlaybackRequest& request, PlayerOptions& options)
-        : request_(request), options_(options) {
+    SwitchPlayer(const PlaybackRequest& request, QualitySwitch& session)
+        : request_(request), session_(session), options_(session.options) {
+        next_.cancelled = session.next_cancelled;
     }
 
     ~SwitchPlayer() {
@@ -866,6 +857,7 @@ private:
     double preview_position_ = 0;
     double cache_time_ = 0;
     bool resume_pending_ = true;
+    bool notify_restored_ = false;
     bool defer_save_ = false;
 
     static std::string ui(const char* key) {
@@ -954,17 +946,25 @@ private:
         if (now - last_save_ > std::chrono::seconds(30) && !paused && !seeking_
             && now > osd_time_hold_until_) save_position();
 
+        if (notify_restored_) {
+            notify_restored_ = false;
+            show_osd_message(newpipe::tr("player/osd/quality_restored"), 3500);
+        }
         const bool pending_seek = seeking_ || now < osd_time_hold_until_;
         const bool blocked = paused || gesture_.direction() || menu_row_ >= 0
             || exit_choice_ != ExitChoice::Hidden || pending_seek;
         if (eof_ && !pending_seek) completed_ = true;
         if (next_.update(last_time_pos_, last_duration_, !active_is_live_ && request_.play_next,
-                         blocked, eof_)) choose_next(running);
+                         blocked, eof_, now < preview_until_)) choose_next(running);
     }
 
     void release_seek(int direction, bool& redraw) {
-        if (auto target = gesture_.release(direction)) {
-            seek_relative(*target - last_time_pos_, redraw);
+        if (!direction || direction != gesture_.direction()) return;
+        auto target = gesture_.release(direction, last_time_pos_);
+        if (!target) {
+            redraw = true;
+            show_osd_message(newpipe::tr("player/osd/seek_unavailable"), 2000);
+        } else if (seek_relative(*target - last_time_pos_, redraw)) {
             preview_position_ = last_time_pos_;
             preview_until_ = Clock::now() + std::chrono::milliseconds(2200);
         }
@@ -1008,12 +1008,7 @@ private:
         if (button != SDL_CONTROLLER_BUTTON_B) return;
         menu_row_ = -1;
         if (draft_.quality != options_.quality) {
-            if (draft_.caption != options_.caption) draft_.cues.reset();
-            options_ = draft_;
-            options_.paused = paused;
-            options_.volume = last_volume_;
-            options_.position = last_time_pos_;
-            options_.restart = true;
+            session_.change(draft_, last_time_pos_, last_volume_, paused);
             running = false;
             return;
         }
@@ -1125,6 +1120,7 @@ private:
             }
         }
         if (next_.seconds > 0 && !preview) {
+            next_.presented = true;
             p.box(696, 146, 534, 156, 18, nvgRGBA(18, 23, 32, 241));
             p.text(722, 181, 22, newpipe::tr("player/ui/next", next_.seconds), p.soft, 480);
             p.text(722, 224, 26, request_.next_title, p.white, 480);
@@ -2334,6 +2330,10 @@ private:
     }
 
     bool retry_with_fallback(std::string& error) {
+        if (session_.previous) {
+            error = "Selected quality failed to load";
+            return false;
+        }
         if (fallback_attempted_ || fallback_url_.empty()) {
             return false;
         }
@@ -2345,7 +2345,7 @@ private:
             resume_pending_ = true;
             options_.volume = last_volume_;
             gesture_.cancel();
-            next_.seconds = 0;
+            next_.hide();
         }
         set_loading_status(
             newpipe::tr("player/loading/stream_720_failed"),
@@ -2471,6 +2471,11 @@ private:
                     }
                 }
 
+                if (!frame_ready && (session_.previous || session_.restoring)
+                    && Clock::now() - load_started_at_ > std::chrono::seconds(30)) {
+                    terminal_error_ = "Quality reload timed out";
+                    break;
+                }
                 if (frame_ready) {
                     render_frame();
                     first_frame_rendered_ = true;
@@ -2483,7 +2488,9 @@ private:
                              get_mpv_property_text("height").c_str(), get_mpv_property_text("audio-codec-name").c_str());
                     }
                     refresh_osd_snapshot(true);
+                    notify_restored_ = session_.restoring;
                     show_osd_message(newpipe::tr("player/osd/playback_ready"), 3500);
+                    session_.started();
                     force_redraw = paused;
                     set_loading_status(
                         newpipe::tr("player/loading/playback_started"),
@@ -2501,7 +2508,7 @@ private:
 
             update_playback(running, paused, force_redraw);
             if (!running) break;
-            bool should_render = buffering_ || gesture_.scrubbing() || Clock::now() < preview_until_ || force_redraw || frame_ready || paused || osd_pinned_ || is_temporary_osd_visible();
+            bool should_render = (next_.seconds && !next_.presented) || buffering_ || gesture_.scrubbing() || Clock::now() < preview_until_ || force_redraw || frame_ready || paused || osd_pinned_ || is_temporary_osd_visible();
             if (should_render) {
                 render_frame();
                 force_redraw = paused;
@@ -2557,10 +2564,11 @@ private:
             force_redraw = true;
             return;
         }
-        if (next_.seconds && !gesture_.direction() && (button == back || button == accept)) {
+        if (next_.presented && !gesture_.direction() && (button == back || button == accept)) {
             if (button == accept) choose_next(running);
             else {
                 next_.cancel();
+                session_.next_cancelled = true;
                 force_redraw = true;
                 show_osd_message(ui("cancelled"));
             }
@@ -2571,7 +2579,7 @@ private:
             preview_until_ = {};
         }
         if (button == back) {
-            next_.seconds = 0;
+            next_.hide();
             exit_choice_ = ExitChoice::Continue;
             pause_for_dialog();
             force_redraw = true;
@@ -2585,6 +2593,7 @@ private:
                 break;
             case SDL_CONTROLLER_BUTTON_Y: // Switch X
                 if (!dialog_vg_) return;
+                next_.hide();
                 draft_ = options_;
                 menu_row_ = 0;
                 force_redraw = true;
@@ -2603,6 +2612,7 @@ private:
                 if (active_is_live_ || !is_media_seekable() || last_duration_ <= 1) {
                     show_osd_message(newpipe::tr(active_is_live_ ? "player/osd/seek_live" : "player/osd/seek_unavailable"));
                 } else {
+                    next_.hide();
                     gesture_.begin(button == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 1, last_time_pos_, Clock::now());
                 }
                 break;
@@ -2751,21 +2761,21 @@ private:
         return flag != 0;
     }
 
-    void seek_relative(double delta_seconds, bool& force_redraw) {
+    bool seek_relative(double delta_seconds, bool& force_redraw) {
         if (!mpv_ || !first_frame_rendered_.load()) {
-            return;
+            return false;
         }
 
         force_redraw = true;
         if (active_is_live_) {
             show_osd_message(newpipe::tr("player/osd/seek_live"), 2000);
-            return;
+            return false;
         }
 
         refresh_osd_snapshot(true);
         if (last_duration_ <= 1.0 || !is_media_seekable()) {
             show_osd_message(newpipe::tr("player/osd/seek_unavailable"), 2000);
-            return;
+            return false;
         }
 
         // Stop just short of the end so a forward seek cannot run into EOF.
@@ -2786,10 +2796,14 @@ private:
                 show_osd_message(
                     newpipe::tr("player/osd/seek_buffer_limit", format_playback_time(*limit)), 2500);
                 logf("player: seek refused, buffered up to %.1fs pos=%.1fs", *limit, last_time_pos_);
-                return;
+                return false;
             }
         }
 
+        if (delta_seconds > 0 && target <= last_time_pos_) {
+            show_osd_message(newpipe::tr("player/osd/seek_unavailable"), 2000);
+            return false;
+        }
         char target_text[32];
         std::snprintf(target_text, sizeof(target_text), "%.3f", target);
         const char* command[] = {"seek", target_text, "absolute", nullptr};
@@ -2797,9 +2811,10 @@ private:
         // the render thread.
         if (mpv_command_async(mpv_, 0, command) < 0) {
             show_osd_message(newpipe::tr("player/osd/seek_unavailable"), 2000);
-            return;
+            return false;
         }
 
+        next_.hide();
         completed_ = false;
         defer_save_ = false;
         last_time_pos_ = target;
@@ -2814,6 +2829,7 @@ private:
              delta_seconds,
              target,
              limited ? 1 : 0);
+        return true;
     }
 
     void init_dialog_font() {
@@ -3024,8 +3040,13 @@ private:
                     continue;
                 }
                 if (end_file && end_file->reason == MPV_END_FILE_REASON_EOF && !active_is_live_) {
+                    if (!first_frame_rendered_ && (session_.previous || session_.restoring)) {
+                        terminal_error_ = "Quality reload ended before first frame";
+                        return false;
+                    }
                     completed_ = true;
-                    if (!next_.cancelled && request_.play_next && exit_choice_ == ExitChoice::Hidden && menu_row_ < 0)
+                    if (!gesture_.direction() && Clock::now() >= preview_until_
+                        && !seeking_ && !last_pause_state_ && !next_.cancelled && request_.play_next && exit_choice_ == ExitChoice::Hidden && menu_row_ < 0)
                         request_.play_next();
                 }
                 if (end_file && end_file->reason == MPV_END_FILE_REASON_ERROR) {
@@ -3131,6 +3152,7 @@ private:
     }
 
     PlaybackRequest request_;
+    QualitySwitch& session_;
     PlayerOptions& options_;
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_context_ = nullptr;
@@ -3224,16 +3246,22 @@ private:
 }  // namespace
 
 bool run_switch_player(const PlaybackRequest& request, std::string& error) {
-    PlayerOptions options;
+    QualitySwitch session;
+    auto& options = session.options;
     options.quality = SettingsStore::instance().settings().playback_quality;
     PlaybackRequest current = request;
-    do {
+    for (;;) {
         options.restart = false;
-        SwitchPlayer player(current, options);
-        if (!player.run(error)) return false;
+        SwitchPlayer player(current, session);
+        if (!player.run(error)) {
+            if (!session.rollback()) return false;
+            log_line("player: quality change failed, restoring previous settings");
+            error.clear();
+        } else if (!options.restart) {
+            return true;
+        }
         current.resume_seconds = options.position;
-    } while (options.restart);
-    return true;
+    }
 }
 
 }  // namespace newpipe

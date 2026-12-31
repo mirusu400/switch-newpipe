@@ -61,7 +61,8 @@ void MainActivity::onContentAvailable() {
 }
 
 void MainActivity::onResume() {
-    if (revision_ == newpipe::GoogleDevice::revision()) return;
+    if (revision_ == newpipe::GoogleDevice::revision() &&
+        cookieRevision_ == newpipe::AuthStore::instance().revision()) return;
     readAccount();
     if (auto* subs = dynamic_cast<SubscriptionsTab*>(tabsFrame->getActiveTab())) subs->onShow();
     if (auto* home = dynamic_cast<HomeTab*>(tabsFrame->getActiveTab())) home->onShow();
@@ -69,6 +70,7 @@ void MainActivity::onResume() {
 
 void MainActivity::readAccount() {
     revision_ = newpipe::GoogleDevice::revision();
+    cookieRevision_ = newpipe::AuthStore::instance().revision();
     accountRequest_.reset();
     avatarBox_->clearViews();
     auto* fallback = new SVGImage();

@@ -30,6 +30,7 @@ public:
 
     AuthSession session() const;
     bool has_session() const;
+    size_t revision() const;
 
     bool update_from_cookie_header(
         const std::string& cookie_header,
@@ -52,6 +53,7 @@ private:
 
     mutable std::mutex mutex_;
     bool loaded_ = false;
+    size_t revision_ = 0;
     AuthSession session_;
 };
 

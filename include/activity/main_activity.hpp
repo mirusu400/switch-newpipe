@@ -21,6 +21,7 @@ private:
     void updateHeader();
     void readAccount();
     size_t revision_ = 0;
+    size_t cookieRevision_ = 0;
     brls::Box* avatarBox_ = nullptr;
     brls::Label* accountLabel_ = nullptr;
     std::shared_ptr<int> accountRequest_;

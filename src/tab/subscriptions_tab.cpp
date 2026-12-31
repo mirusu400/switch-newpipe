@@ -50,6 +50,11 @@ bool SubscriptionsTab::allowInitialInput() const {
 void SubscriptionsTab::refresh() {
     if (backChip->isFocused() && getTabBar()) brls::Application::giveFocus(getTabBar());
     revision_ = newpipe::GoogleDevice::revision();
+    const auto cookieRevision = newpipe::AuthStore::instance().revision();
+    if (cookieRevision_ != cookieRevision) {
+        cookieRevision_ = cookieRevision;
+        if (accountChanged) accountChanged();
+    }
     clearGrid();
     currentChannel_.clear();
     backChip->setVisibility(brls::Visibility::GONE);
@@ -261,15 +266,14 @@ void SubscriptionsTab::playStream(const newpipe::StreamItem& item) {
     }
     newpipe::logf("subscriptions: playStream url=%s", item.url.c_str());
     // A watch URL is enough for the player. Keep detail requests on Y.
-    const auto detail = item.url.empty() ? service_.get_stream_detail(item.url) : std::nullopt;
-    const auto request = newpipe::build_playback_request(item, detail, items_);
+    const auto request = newpipe::build_playback_request(item, std::nullopt, items_);
     if (!request.has_value()) {
         this->openStream(item);
         return;
     }
 
     std::string ignored_error;
-    newpipe::LibraryStore::instance().add_history(detail.has_value() ? detail->item : item, &ignored_error);
+    newpipe::LibraryStore::instance().add_history(item, &ignored_error);
     newpipe::queue_playback(*request);
     brls::Application::quit();
 }

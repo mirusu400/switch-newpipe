@@ -25,15 +25,17 @@ public:
         double step = elapsed < std::chrono::seconds(2) ? 10 :
                       elapsed < std::chrono::seconds(4) ? 30 : 60;
         target_ = std::clamp(target_ + direction_ * step, 0.0, std::max(0.0, upper));
+        if (direction_ > 0) target_ = std::max(origin_, target_);
         next_ = now + std::chrono::milliseconds(220);
         scrubbing_ = true;
         return true;
     }
 
-    std::optional<double> release(int direction) {
+    std::optional<double> release(int direction, double current) {
         if (!direction_ || direction != direction_) return std::nullopt;
         double result = scrubbing_ ? target_ : origin_ + direction_ * 10;
         cancel();
+        if (direction > 0 && result <= current) return std::nullopt;
         return result;
     }
 
@@ -61,16 +63,24 @@ struct NextVideo {
     int seconds = 0;
     bool cancelled = false;
 
-    void cancel() {
+    bool presented = false;
+
+    void hide() {
         seconds = 0;
+        presented = false;
+    }
+
+    void cancel() {
+        hide();
         cancelled = true;
     }
 
     // The countdown follows media time, so pausing/buffering never skips a video.
     // EOF comes from mpv, not the estimated duration or a wall-clock timer.
-    bool update(double position, double duration, bool available, bool blocked, bool eof) {
-        const bool active = available && !cancelled && !blocked;
+    bool update(double position, double duration, bool available, bool blocked, bool eof, bool preview = false) {
+        const bool active = available && !cancelled && !blocked && !preview;
         seconds = active ? next_countdown(position, duration) : 0;
+        if (!seconds) presented = false;
         return active && eof;
     }
 };

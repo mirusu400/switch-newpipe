@@ -33,6 +33,7 @@ private:
     void startLogin();
     void changeAccount(int index);
     size_t revision_ = 0;
+    size_t cookieRevision_ = 0;
     void runGoogle(Job job);
     void showChannels(const std::string& restoreId = {});
     std::string currentChannel_;

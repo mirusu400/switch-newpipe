@@ -267,6 +267,7 @@
       "locked": "OSD 고정",
       "audio_download_failed": "오디오 다운로드 실패",
       "audio_attach_failed": "오디오 연결 실패",
+      "quality_restored": "화질 변경 실패 · 이전 화질로 복구했습니다",
       "playback_ready": "재생 준비 완료",
       "volume": "볼륨 {}",
       "seek": "이동 {} / {}",

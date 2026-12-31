@@ -6,7 +6,6 @@
 #include <borealis.hpp>
 
 #include "newpipe/models.hpp"
-#include "newpipe/youtube_catalog_service.hpp"
 #include "view/auto_tab_frame.hpp"
 
 class LibraryTab : public AttachedView {
@@ -32,7 +31,6 @@ private:
     BRLS_BIND(brls::ScrollingFrame, scrollFrame, "library/scroll");
     BRLS_BIND(brls::Box, gridBox, "library/grid");
 
-    newpipe::YouTubeCatalogService service_;
     std::vector<newpipe::StreamItem> items_;
     bool showingFavorites_ = false;
     std::atomic<bool> interactionReady_{false};

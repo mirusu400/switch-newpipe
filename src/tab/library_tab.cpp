@@ -9,7 +9,7 @@
 #include "view/video_grid.hpp"
 #include "view/tab_focus.hpp"
 
-LibraryTab::LibraryTab() : service_() {
+LibraryTab::LibraryTab() {
     this->inflateFromXMLRes("xml/tabs/library.xml");
     brls::delay(700, [this]() { interactionReady_.store(true); });
 
@@ -110,15 +110,14 @@ void LibraryTab::playStream(const newpipe::StreamItem& item) {
     if (!allowInitialInput()) {
         return;
     }
-    const auto detail = this->service_.get_stream_detail(item.url);
-    const auto request = newpipe::build_playback_request(item, detail, items_);
+    const auto request = newpipe::build_playback_request(item, std::nullopt, items_);
     if (!request.has_value()) {
         this->openStream(item);
         return;
     }
 
     std::string ignored_error;
-    newpipe::LibraryStore::instance().add_history(detail.has_value() ? detail->item : item, &ignored_error);
+    newpipe::LibraryStore::instance().add_history(item, &ignored_error);
     newpipe::queue_playback(*request);
     brls::Application::quit();
 }

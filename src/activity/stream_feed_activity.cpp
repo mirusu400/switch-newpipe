@@ -11,8 +11,7 @@
 
 StreamFeedActivity::StreamFeedActivity(std::string title, std::vector<newpipe::StreamItem> items)
     : title_(std::move(title))
-    , items_(std::move(items))
-    , service_() {
+    , items_(std::move(items)) {
 }
 
 void StreamFeedActivity::onContentAvailable() {
@@ -52,16 +51,14 @@ void StreamFeedActivity::playStream(const newpipe::StreamItem& item) {
         return;
     }
     // A watch URL is enough for the player. Keep detail requests on Y.
-    const auto detail = item.url.empty() ? service_.get_stream_detail(item.url) : std::nullopt;
-    const auto request = newpipe::build_playback_request(item, detail, items_);
+    const auto request = newpipe::build_playback_request(item, std::nullopt, items_);
     if (!request.has_value()) {
         this->openStream(item);
         return;
     }
 
-    const newpipe::StreamItem history_item = detail.has_value() ? detail->item : item;
     std::string ignored_error;
-    newpipe::LibraryStore::instance().add_history(history_item, &ignored_error);
+    newpipe::LibraryStore::instance().add_history(item, &ignored_error);
     newpipe::logf("feed_activity: queue playback url=%s", request->url.c_str());
     newpipe::queue_playback(*request);
     brls::Application::quit();

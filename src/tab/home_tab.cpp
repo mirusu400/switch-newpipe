@@ -52,6 +52,15 @@ void HomeTab::scheduleLoadHome(long delay_ms, bool refresh) {
         && account->configure() && account->restore();
     const bool personalized = linked || (id == "recommended" && service_.has_auth_session());
     if (!linked) account.reset();
+    // Check before clearing the grid. Returning from an account or channel
+    // can leave a different feed on screen even though the public cache is valid.
+    const auto it = cachedFeeds_.find(id);
+    if (!refresh && !personalized && it != cachedFeeds_.end() &&
+        it->second.hideShorts == hideShorts && Clock::now() < it->second.expires) {
+        newpipe::logf("home: cache hit id=%s", id.c_str());
+        if (displayedFeed_ != id || items_.empty()) displayFeed(it->second.feed);
+        return;
+    }
     if (id == "recommended" || id == "picks" || id == "live") {
         newpipe::release_grid_focus(this, gridBox);
         items_.clear();
@@ -63,13 +72,6 @@ void HomeTab::scheduleLoadHome(long delay_ms, bool refresh) {
         statusLabel->setText(newpipe::tr("topbar/sign_in"));
         return;
     }
-    const auto it = cachedFeeds_.find(id);
-    if (!refresh && !personalized && it != cachedFeeds_.end() &&
-        it->second.hideShorts == hideShorts && Clock::now() < it->second.expires) {
-        newpipe::logf("home: cache hit id=%s", id.c_str());
-        return;
-    }
-
     pendingId_ = id;
     loadingText_ = newpipe::tr("home/loading_category", newpipe::tr(id == "picks" ? "topbar/picks" : "settings/home_kiosk/options/" + id));
     newpipe::release_grid_focus(this, gridBox);
@@ -204,15 +206,14 @@ void HomeTab::playStream(const newpipe::StreamItem& item) {
         return;
     }
     newpipe::logf("home: playStream url=%s", item.url.c_str());
-    const auto detail = item.url.empty() ? service_.get_stream_detail(item.url) : std::nullopt;
-    const auto request = newpipe::build_playback_request(item, detail, items_);
+    const auto request = newpipe::build_playback_request(item, std::nullopt, items_);
     if (!request.has_value()) {
         openStream(item);
         return;
     }
 
     std::string ignored_error;
-    newpipe::LibraryStore::instance().add_history(detail.has_value() ? detail->item : item, &ignored_error);
+    newpipe::LibraryStore::instance().add_history(item, &ignored_error);
     newpipe::logf("home: queue playback url=%s", request->url.c_str());
     newpipe::queue_playback(*request);
     brls::Application::quit();

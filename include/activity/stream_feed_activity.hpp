@@ -7,7 +7,6 @@
 #include <borealis.hpp>
 
 #include "newpipe/models.hpp"
-#include "newpipe/youtube_catalog_service.hpp"
 
 class StreamFeedActivity : public brls::Activity {
 public:
@@ -25,7 +24,6 @@ private:
 
     std::string title_;
     std::vector<newpipe::StreamItem> items_;
-    newpipe::YouTubeCatalogService service_;
     std::atomic<bool> interactionReady_{false};
 
     BRLS_BIND(brls::Label, statusLabel, "feed/status");

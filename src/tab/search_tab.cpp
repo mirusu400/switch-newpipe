@@ -119,15 +119,14 @@ void SearchTab::playStream(const newpipe::StreamItem& item) {
         return;
     }
     newpipe::logf("search: playStream url=%s", item.url.c_str());
-    const auto detail = service_.get_stream_detail(item.url);
-    const auto request = newpipe::build_playback_request(item, detail, items_);
+    const auto request = newpipe::build_playback_request(item, std::nullopt, items_);
     if (!request.has_value()) {
         openStream(item);
         return;
     }
 
     std::string ignored_error;
-    newpipe::LibraryStore::instance().add_history(detail.has_value() ? detail->item : item, &ignored_error);
+    newpipe::LibraryStore::instance().add_history(item, &ignored_error);
     newpipe::logf("search: queue playback url=%s", request->url.c_str());
     newpipe::queue_playback(*request);
     brls::Application::quit();
