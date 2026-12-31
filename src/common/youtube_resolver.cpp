@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <chrono>
 #include <optional>
 #include <sstream>
@@ -29,6 +31,7 @@ const std::string kPlayerProjection =
     "https://www.youtube.com/youtubei/v1/player?prettyPrint=false&fields="
     "playabilityStatus(status,reason),videoDetails(isLive),"
     "captions(playerCaptionsTracklistRenderer(captionTracks(baseUrl,name,languageCode,kind))),"
+    "playerConfig(audioConfig(loudnessDb)),"
     "storyboards(playerStoryboardSpecRenderer(spec)),streamingData(";
 const std::string kPlayerApiUrl = kPlayerProjection +
     "formats(itag,url,mimeType,height,qualityLabel),"
@@ -108,6 +111,12 @@ std::string webvtt_url(std::string url) {
 }
 
 void collect_player_metadata(const json& root, ResolvedPlayback& metadata) {
+    const json::json_pointer level("/playerConfig/audioConfig/loudnessDb");
+    if (!metadata.loudness_excess_db && root.contains(level) && root.at(level).is_number()) {
+        const double db = root.at(level).get<double>();
+        if (std::isfinite(db) && db >= -100 && db <= 30)
+            metadata.loudness_excess_db = std::max(0.0, db);
+    }
     const json::json_pointer story("/storyboards/playerStoryboardSpecRenderer/spec");
     if (metadata.storyboard_spec.empty() && root.contains(story) && root.at(story).is_string())
         metadata.storyboard_spec = root.at(story).get<std::string>();
@@ -623,6 +632,7 @@ std::optional<MediaEntry> pick_preferred_media_entry(
 }
 
 struct SelectedHlsPlayback {
+    std::optional<double> loudness_excess_db;
     std::vector<int> heights;
     bool direct = false;
     std::string video_url;
@@ -717,6 +727,13 @@ std::optional<SelectedHlsPlayback> pick_preferred_hls_playback(
         return std::nullopt;
     }
 
+    const auto level = extract_attribute(selected_stream_inf, "YT-EXT-ABSOLUTE-LOUDNESS");
+    if (!level.empty()) {
+        char* end = nullptr;
+        const double lufs = std::strtod(level.c_str(), &end);
+        if (end == level.c_str() + level.size() && std::isfinite(lufs) && lufs >= -100 && lufs <= 0)
+            result.loudness_excess_db = std::max(0.0, lufs + 14.0);
+    }
     result.video_url = selected_uri;
     result.bitrate = selected_bitrate;
     result.selected_height = selected_height;
@@ -801,6 +818,7 @@ std::optional<ResolvedPlayback> resolve_visionos_hls_playback(
 
     ResolvedPlayback result;
     result.stream_url = hls_manifest_url;
+    result.loudness_excess_db = selected_playback->loudness_excess_db;
     result.available_heights = selected_playback->heights;
     const auto details = root->find("videoDetails");
     result.is_live = details != root->end() && details->is_object()
@@ -885,6 +903,7 @@ std::optional<ResolvedPlayback> YouTubeResolver::resolve(
         // Prefer the actual HLS renditions over estimates from Android formats.
         if (result->hls_bitrate == 0) result->available_heights = std::move(metadata.available_heights);
         if (!result->is_live) result->storyboard_spec = std::move(metadata.storyboard_spec);
+        if (!result->loudness_excess_db) result->loudness_excess_db = metadata.loudness_excess_db;
         result->subtitle_tracks = std::move(metadata.subtitle_tracks);
         apply_throttle_transform(*result);
     }

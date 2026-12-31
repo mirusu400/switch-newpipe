@@ -8,8 +8,8 @@
 
 namespace newpipe {
 
-// Snapshot the remaining loaded feed before the UI is destroyed. Without a
-// feed, the stream detail's related list supplies the queue, if available.
+// Snapshot the manual queue before the UI is destroyed. If empty and autoplay
+// is on, use the remaining feed or the detail page's related list.
 std::optional<PlaybackRequest> build_playback_request(
     const StreamItem& item,
     const std::optional<StreamDetail>& detail,

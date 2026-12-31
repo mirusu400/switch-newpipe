@@ -8,7 +8,7 @@
 class MainActivity : public brls::Activity {
 public:
     MainActivity() = default;
-    explicit MainActivity(newpipe::HomeFeed channel) : initialChannel_(std::move(channel)) {}
+    explicit MainActivity(newpipe::StreamItem item) : channelSource_(std::move(item)) {}
 
     CONTENT_FROM_XML_RES("activity/main.xml");
 
@@ -16,7 +16,7 @@ public:
     void onResume() override;
 
 private:
-    std::optional<newpipe::HomeFeed> initialChannel_;
+    std::optional<newpipe::StreamItem> channelSource_;
     void buildHeader();
     void updateHeader();
     void readAccount();

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <functional>
 #include "view/stream_card.hpp"
+#include "view/video_menu.hpp"
 #include "view/grid_row.hpp"
 #include "newpipe/i18n.hpp"
 #include "newpipe/log.hpp"
@@ -34,6 +35,10 @@ inline void append_video_rows(brls::Box* grid, const std::vector<StreamItem>& it
             });
             card->registerAction(newpipe::tr("common/info"), brls::ControllerButton::BUTTON_Y, [info, idx](brls::View*) {
                 info(idx);
+                return true;
+            });
+            card->registerAction(tr("queue/menu"), brls::BUTTON_RT, [&items, idx](brls::View*) {
+                open_video_menu(items, idx);
                 return true;
             });
             card->addGestureRecognizer(new brls::TapGestureRecognizer(card));

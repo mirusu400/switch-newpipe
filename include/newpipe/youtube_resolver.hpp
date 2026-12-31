@@ -52,6 +52,8 @@ struct ResolvedPlayback {
     // Supported menu heights observed in this video's response, highest first.
     std::vector<int> available_heights;
     std::vector<SubtitleTrack> subtitle_tracks;
+    // Positive dB above the target. Quiet tracks are never amplified.
+    std::optional<double> loudness_excess_db;
     std::string storyboard_spec;
 };
 

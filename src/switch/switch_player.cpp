@@ -40,6 +40,7 @@
 #include "newpipe/player_overlay.hpp"
 #include "newpipe/player_asset.hpp"
 #include "newpipe/playback_controls.hpp"
+#include "newpipe/segments.hpp"
 #include "newpipe/player_options.hpp"
 #include "newpipe/settings_store.hpp"
 #include "newpipe/seek_preview.hpp"
@@ -774,7 +775,7 @@ private:
             last_duration_ = std::max(0.0, value);
         }
         if (mpv_get_property(mpv_, "volume", MPV_FORMAT_DOUBLE, &value) >= 0 && std::isfinite(value)) {
-            last_volume_ = clamp_double(value, 0.0, 130.0);
+            last_volume_ = clamp_double(value / volume_scale_, 0.0, 130.0);
         }
 
         int paused_flag = 0;
@@ -917,10 +918,13 @@ private:
         }
     }
 
+#include "segments.inc"
+
     void update_playback(bool& running, bool& paused, bool& redraw) {
         const auto now = Clock::now();
         refresh_osd_snapshot();
         poll_captions();
+        update_segments(paused, redraw);
         if (gesture_.direction()) {
             double end = last_duration_ - 1;
             if (auto limit = buffered_seek_limit_seconds()) end = std::min(end, *limit - 2);
@@ -951,7 +955,7 @@ private:
             show_osd_message(newpipe::tr("player/osd/quality_restored"), 3500);
         }
         const bool pending_seek = seeking_ || now < osd_time_hold_until_;
-        const bool blocked = paused || gesture_.direction() || menu_row_ >= 0
+        const bool blocked = paused || chapter_open_ || gesture_.direction() || menu_row_ >= 0
             || exit_choice_ != ExitChoice::Hidden || pending_seek;
         if (eof_ && !pending_seek) completed_ = true;
         if (next_.update(last_time_pos_, last_duration_, !active_is_live_ && request_.play_next,
@@ -1071,7 +1075,7 @@ private:
         const bool visible = should_draw_osd() || preview;
         const bool waiting = buffering_ && !last_pause_state_ &&
             now - buffering_since_ >= std::chrono::milliseconds(350);
-        if (!visible && menu_row_ < 0 && !waiting && !next_.seconds && options_.caption.empty()) return;
+        if (!visible && !chapter_open_ && menu_row_ < 0 && !waiting && !next_.seconds && options_.caption.empty()) return;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, width, height);
         if (!tried_dialog_font_) init_dialog_font();
@@ -1083,6 +1087,10 @@ private:
             return;
         }
         PlayerOverlay p(dialog_vg_, height);
+        if (chapter_open_) {
+            draw_chapters(p);
+            return;
+        }
         if (menu_row_ >= 0) {
             draw_settings(p);
             return;
@@ -1109,6 +1117,7 @@ private:
             p.box(52, 628, 1176 * clamp_double(buffered, 0, 1), 7, 3, nvgRGBA(255, 255, 255, 120));
             float x = 52 + 1176 * (active_is_live_ ? 1 : clamp_double(position / duration, 0, 1));
             p.box(52, 628, x - 52, 7, 3, p.accent);
+            draw_segment_marks(p, duration, position);
             p.box(x - 9, 622, 18, 18, 9, p.white);
             p.text(52, 672, 21, newpipe::tr("player/osd_controls"), p.soft, 1176);
             if (preview) {
@@ -1178,6 +1187,10 @@ private:
         }
 
         preview_.set_spec(resolved->storyboard_spec);
+        // mpv 0.36 applies (volume / 100)^3 to amplitude. Keep the UI and
+        // the value saved across quality switches in unadjusted volume units.
+        if (SettingsStore::instance().settings().normalize_volume)
+            volume_scale_ = std::pow(10.0, -resolved->loudness_excess_db.value_or(0.0) / 60.0);
         subtitles_ = resolved->subtitle_tracks;
         const auto preferred = SettingsStore::instance().settings().language == "ko" ? "ko" : "en";
         std::stable_partition(subtitles_.begin(), subtitles_.end(),
@@ -2132,7 +2145,8 @@ private:
 
         double speed = kSpeeds[options_.speed];
         mpv_set_option(mpv_, "speed", MPV_FORMAT_DOUBLE, &speed);
-        mpv_set_option(mpv_, "volume", MPV_FORMAT_DOUBLE, &options_.volume);
+        double output_volume = options_.volume * volume_scale_;
+        mpv_set_option(mpv_, "volume", MPV_FORMAT_DOUBLE, &output_volume);
         mpv_set_option_string(mpv_, "vo", "libmpv");
         mpv_set_option_string(mpv_, "hwdec", "auto-safe");
         mpv_set_option_string(mpv_, "profile", "sw-fast");
@@ -2403,6 +2417,7 @@ private:
         while (running) {
             SDL_Event event;
             while (running && SDL_PollEvent(&event)) {
+                if (chapter_event(event, force_redraw)) continue;
                 if (event.type == SDL_QUIT) {
                     running = false;
                 } else if (event.type == SDL_CONTROLLERBUTTONUP) {
@@ -2479,6 +2494,7 @@ private:
                 if (frame_ready) {
                     render_frame();
                     first_frame_rendered_ = true;
+                    start_segments(SettingsStore::instance().settings().sponsorblock);
                     if (options_.paused && !flag("pause")) toggle_pause(paused, force_redraw);
                     if (exit_choice_ != ExitChoice::Hidden) pause_for_dialog();
                     if (!options_.caption.empty()) start_captions();
@@ -2508,7 +2524,7 @@ private:
 
             update_playback(running, paused, force_redraw);
             if (!running) break;
-            bool should_render = (next_.seconds && !next_.presented) || buffering_ || gesture_.scrubbing() || Clock::now() < preview_until_ || force_redraw || frame_ready || paused || osd_pinned_ || is_temporary_osd_visible();
+            bool should_render = chapter_open_ || (next_.seconds && !next_.presented) || buffering_ || gesture_.scrubbing() || Clock::now() < preview_until_ || force_redraw || frame_ready || paused || osd_pinned_ || is_temporary_osd_visible();
             if (should_render) {
                 render_frame();
                 force_redraw = paused;
@@ -2557,6 +2573,10 @@ private:
                 refresh_osd_snapshot(true);
                 log_line("player: exit cancelled");
             }
+            return;
+        }
+        if (chapter_open_) {
+            chapter_input(button, force_redraw);
             return;
         }
         if (menu_row_ >= 0) {
@@ -2674,10 +2694,10 @@ private:
             return;
         }
 
-        const std::string delta_text = std::to_string(delta);
-        const char* command[] = {"add", "volume", delta_text.c_str(), nullptr};
-        mpv_command(mpv_, command);
-        last_volume_ = clamp_double(last_volume_ + static_cast<double>(delta), 0.0, 130.0);
+        const double requested = clamp_double(last_volume_ + delta, 0.0, 130.0);
+        double adjusted = requested * volume_scale_;
+        if (mpv_set_property(mpv_, "volume", MPV_FORMAT_DOUBLE, &adjusted) < 0) return;
+        last_volume_ = requested;
         show_osd_message(
             newpipe::tr("player/osd/volume", static_cast<int>(std::lround(last_volume_))),
             2200);
@@ -3045,7 +3065,7 @@ private:
                         return false;
                     }
                     completed_ = true;
-                    if (!gesture_.direction() && Clock::now() >= preview_until_
+                    if (!chapter_open_ && !gesture_.direction() && Clock::now() >= preview_until_
                         && !seeking_ && !last_pause_state_ && !next_.cancelled && request_.play_next && exit_choice_ == ExitChoice::Hidden && menu_row_ < 0)
                         request_.play_next();
                 }
@@ -3106,6 +3126,7 @@ private:
     }
 
     void cleanup() {
+        stop_segments();
         cancel_caption_.store(true);
         stop_stream_bridge();
         stop_audio_prefetch();
@@ -3239,6 +3260,7 @@ private:
     std::string osd_message_;
     double last_time_pos_ = 0.0;
     double last_duration_ = 0.0;
+    double volume_scale_ = 1.0;
     double last_volume_ = 100.0;
     bool last_pause_state_ = false;
 };

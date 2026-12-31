@@ -8,7 +8,7 @@
 
 namespace newpipe {
 
-// Only for signed HTTPS caption and storyboard URLs validated by the resolver.
+// For player metadata and assets on known HTTPS endpoints.
 // Keep URLs out of logs, bound memory, and let player teardown cancel the request.
 struct PlayerAsset {
     const size_t limit;
@@ -25,10 +25,14 @@ struct PlayerAsset {
         return static_cast<std::atomic<bool>*>(opaque)->load() ? 1 : 0;
     }
 
-    bool fetch(CURL* curl, const std::string& url, std::atomic<bool>& stopping) {
+    bool fetch(CURL* curl, const std::string& url, std::atomic<bool>& stopping,
+               const std::string& body = {}) {
         if (!curl || stopping || url.rfind("https://", 0) != 0) return false;
         curl_easy_reset(curl);
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+#ifdef __SWITCH__
+        curl_easy_setopt(curl, CURLOPT_CAINFO, "romfs:/updater-ca.crt");
+#endif
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
         curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 (Nintendo Switch; Switch-NewPipe)");
@@ -40,6 +44,12 @@ struct PlayerAsset {
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancel);
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &stopping);
+        char content_type[] = "Content-Type: application/json";
+        curl_slist header{content_type, nullptr};
+        if (!body.empty()) {
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, &header);
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+        }
         for (int attempt = 0; attempt < 2 && !stopping; ++attempt) {
             bytes.clear();
             const auto rc = curl_easy_perform(curl);

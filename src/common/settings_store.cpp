@@ -90,6 +90,9 @@ json serialize_settings(const AppSettings& settings) {
         {"startup_tab", settings.startup_tab},
         {"home_kiosk", settings.home_kiosk},
         {"playback_quality", static_cast<int>(settings.playback_quality)},
+        {"autoplay", settings.autoplay},
+        {"normalize_volume", settings.normalize_volume},
+        {"sponsorblock", settings.sponsorblock},
         {"hide_short_videos", settings.hide_short_videos},
     };
 }
@@ -101,6 +104,9 @@ AppSettings deserialize_settings(const json& root) {
     settings.home_kiosk = sanitize_home_kiosk(get_string(root, "home_kiosk"));
     settings.playback_quality =
         sanitize_playback_quality(root.value("playback_quality", 0));
+    settings.autoplay = root.value("autoplay", true);
+    settings.normalize_volume = root.value("normalize_volume", true);
+    settings.sponsorblock = root.value("sponsorblock", false);
     settings.hide_short_videos = root.value("hide_short_videos", false);
     return settings;
 }
@@ -234,13 +240,17 @@ bool SettingsStore::update_playback_quality(
 }
 
 bool SettingsStore::update_hide_short_videos(bool hide_short_videos, std::string* error_message) {
+    return update_toggle(&AppSettings::hide_short_videos, hide_short_videos, error_message);
+}
+
+bool SettingsStore::update_toggle(bool AppSettings::*field, bool value, std::string* error_message) {
     if (!this->ensure_loaded(error_message)) {
         return false;
     }
 
     {
         std::lock_guard<std::mutex> lock(this->mutex_);
-        this->settings_.hide_short_videos = hide_short_videos;
+        this->settings_.*field = value;
     }
 
     return this->persist(error_message);

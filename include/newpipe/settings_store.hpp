@@ -12,6 +12,9 @@ struct AppSettings {
     std::string startup_tab = "home";
     std::string home_kiosk = "recommended";
     PlaybackQualityMode playback_quality = PlaybackQualityMode::BEST;
+    bool autoplay = true;
+    bool normalize_volume = true;
+    bool sponsorblock = false;
     bool hide_short_videos = false;
 };
 
@@ -31,6 +34,7 @@ public:
     bool update_playback_quality(
         PlaybackQualityMode playback_quality,
         std::string* error_message = nullptr);
+    bool update_toggle(bool AppSettings::*field, bool value, std::string* error_message = nullptr);
     bool update_hide_short_videos(bool hide_short_videos, std::string* error_message = nullptr);
     bool reset(std::string* error_message = nullptr);
 

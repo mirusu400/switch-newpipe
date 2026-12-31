@@ -8,6 +8,8 @@
 #include "newpipe/library_store.hpp"
 #include "newpipe/playback_helper.hpp"
 #include "newpipe/runtime.hpp"
+#include "newpipe/play_queue.hpp"
+#include "newpipe/settings_store.hpp"
 
 using namespace newpipe;
 namespace fs = std::filesystem;
@@ -83,6 +85,42 @@ int main() {
     assert(library.add_history(a) && library.reload());
     assert(!library.resume_seconds(a.url));
 
+    auto& queue = PlayQueue::instance();
+    assert(!queue.add(live) && !queue.add(untitled) && !queue.add({}));
+    assert(queue.add(b) && queue.add(c) && !queue.add(c));
+    assert(queue.add(c, true) && queue.items().size() == 2);
+    assert(queue.items().front().url == c.url);
+    queue.move(0, 1);
+    queue.move(20, 0);
+    assert(queue.items().front().url == b.url);
+    auto& prefs = SettingsStore::instance();
+    assert(prefs.settings().autoplay && prefs.settings().normalize_volume && !prefs.settings().sponsorblock);
+    assert(prefs.update_toggle(&AppSettings::normalize_volume, false));
+    assert(prefs.update_toggle(&AppSettings::sponsorblock, true));
+    assert(SettingsStore::instance().update_toggle(&AppSettings::autoplay, false));
+    assert(SettingsStore::instance().reload() && !SettingsStore::instance().settings().autoplay);
+    assert(!prefs.settings().normalize_volume && prefs.settings().sponsorblock);
+    auto manual = build_playback_request(a, detail, {a, c});
+    assert(manual && manual->next_title == b.title);
+    assert(build_playback_request(b, std::nullopt)->next_title == c.title);
+    manual->play_next();
+    clear_pending_playback();
+    assert(queue.items().size() == 2);
+    manual->play_next();
+    auto queued = take_pending_playback();
+    assert(queued && queued->url == b.url && queued->next_title == c.title);
+    assert(queue.items().size() == 1 && queue.items().front().url == c.url);
+    queued->play_next();
+    auto last = take_pending_playback();
+    assert(last && !last->play_next && queue.items().empty());
+    assert(!build_playback_request(a, detail)->play_next);
+    assert(!build_playback_request(a, std::nullopt, {a,b})->play_next);
+    assert(queue.add(b) && queue.add(c));
+    queue.remove(b.url);
+    assert(queue.items().size() == 1 && queue.index(c.url) == 0);
+    queue.clear();
+    assert(queue.items().empty());
+    fs::remove(default_settings_store_path());
     fs::remove(default_library_store_path());
     fs::remove("switch_newpipe_resume.json");
     fs::current_path(previous);

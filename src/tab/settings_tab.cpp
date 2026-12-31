@@ -1,5 +1,6 @@
 #include "tab/settings_tab.hpp"
 
+#include "newpipe/updater.hpp"
 #include "newpipe/auth_store.hpp"
 #include "newpipe/i18n.hpp"
 #include "newpipe/library_store.hpp"
@@ -210,6 +211,25 @@ SettingsTab::SettingsTab() {
             brls::Application::notify(newpipe::tr("settings/home_kiosk/saved"));
         });
 
+    auto bindToggle = [this](brls::BooleanCell* cell, const char* key, bool newpipe::AppSettings::*field) {
+        cell->init(newpipe::tr(key), false, [this, field](bool value) {
+            std::string error;
+            if (!newpipe::SettingsStore::instance().update_toggle(field, value, &error)) {
+                brls::Application::notify(error);
+                syncFromStore();
+            }
+        });
+    };
+    bindToggle(autoplayCell, "settings/autoplay", &newpipe::AppSettings::autoplay);
+    bindToggle(normalize_volumeCell, "settings/normalize_volume", &newpipe::AppSettings::normalize_volume);
+    bindToggle(sponsorblockCell, "settings/sponsorblock", &newpipe::AppSettings::sponsorblock);
+    updatesCell->setText(newpipe::tr("settings/updates"));
+    updatesCell->setDetailText(APP_VERSION);
+    updatesCell->registerClickAction([](brls::View*) {
+        newpipe::check_for_updates();
+        return true;
+    });
+
     this->hideShortsCell->init(newpipe::tr("settings/hide_shorts/title"), false, [this](bool value) {
         std::string error;
         if (!newpipe::SettingsStore::instance().update_hide_short_videos(value, &error)) {
@@ -251,6 +271,10 @@ void SettingsTab::syncLocalizedText() {
     if (this->homeKioskCell) {
         this->homeKioskCell->setText(newpipe::tr("settings/home_kiosk/title"));
     }
+    autoplayCell->setText(newpipe::tr("settings/autoplay"));
+    normalize_volumeCell->setText(newpipe::tr("settings/normalize_volume"));
+    sponsorblockCell->setText(newpipe::tr("settings/sponsorblock"));
+    updatesCell->setText(newpipe::tr("settings/updates"));
     if (this->hideShortsCell) {
         this->hideShortsCell->setText(newpipe::tr("settings/hide_shorts/title"));
     }
@@ -272,6 +296,9 @@ void SettingsTab::syncFromStore() {
         playback_quality_selection(settings.playback_quality), true);
     this->startupTabCell->setSelection(startup_tab_selection(settings.startup_tab), true);
     this->homeKioskCell->setSelection(home_kiosk_selection(settings.home_kiosk), true);
+    autoplayCell->setOn(settings.autoplay, false);
+    normalize_volumeCell->setOn(settings.normalize_volume, false);
+    sponsorblockCell->setOn(settings.sponsorblock, false);
     this->hideShortsCell->setOn(settings.hide_short_videos, false);
 
     if (!newpipe::AuthStore::instance().load(&error) && !error.empty()) {

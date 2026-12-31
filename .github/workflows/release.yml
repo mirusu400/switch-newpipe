@@ -49,7 +49,7 @@ jobs:
         run: node --test oauth-server/server.test.mjs
 
       - name: Test playback and stream selection
-        run: make -j2 test-hls test-playback test-controls test-storyboard test-ump
+        run: make -j2 test-hls test-playback test-controls test-storyboard test-ump test-segments test-updater
 
       - name: Build Switch NRO
         env:

@@ -3,6 +3,7 @@
 #include "newpipe/i18n.hpp"
 #include "newpipe/log.hpp"
 #include "view/svg_image.hpp"
+#include "view/video_menu.hpp"
 #include "newpipe/auth_store.hpp"
 #include "newpipe/google_device.hpp"
 #include "tab/home_tab.hpp"
@@ -36,6 +37,10 @@ size_t startup_tab_index(const std::string& tab_id) {
 }  // namespace
 
 void MainActivity::onContentAvailable() {
+    registerAction(newpipe::tr("queue/title"), brls::BUTTON_LT, [](brls::View*) {
+        newpipe::open_play_queue();
+        return true;
+    });
     this->registerAction(newpipe::tr("common/info"), brls::ControllerButton::BUTTON_Y, [this](brls::View*) {
         auto* dialog = new brls::Dialog(newpipe::tr("app/info_body", APP_VERSION));
         dialog->addButton(newpipe::tr("hints/ok"), [] {});
@@ -48,13 +53,13 @@ void MainActivity::onContentAvailable() {
         buildHeader();
         readAccount();
         tabsFrame->setTabChangedAction([this](size_t) { updateHeader(); });
-        const size_t index = initialChannel_ ? 0 : startup_tab_index(newpipe::SettingsStore::instance().settings().startup_tab);
+        const size_t index = channelSource_ ? 0 : startup_tab_index(newpipe::SettingsStore::instance().settings().startup_tab);
         this->tabsFrame->setDefaultTabIndex(index);
         this->tabsFrame->focusTab(static_cast<int>(index));
-        if (initialChannel_) {
+        if (channelSource_) {
             if (auto* home = dynamic_cast<HomeTab*>(tabsFrame->getActiveTab()))
-                home->showChannel(std::move(*initialChannel_));
-            initialChannel_.reset();
+                home->loadChannel(std::move(*channelSource_));
+            channelSource_.reset();
         }
         updateHeader();
     }

@@ -42,6 +42,8 @@
 | Button | Action |
 |--------|--------|
 | `A` | Play video from list |
+| `ZR` | Video actions, including Play next, Add to queue, favorites and channel |
+| `ZL` | Open the play queue on the main screen to play, reorder or remove videos |
 | `Y` | Open video details |
 | `X` | Refresh / Reset defaults |
 | `L / R` | Manage Google accounts / cookies in Subscriptions |
@@ -56,10 +58,18 @@
 | `Left / Right` | Tap to seek 10 seconds or hold to preview and release to seek |
 | `LB / RB` | Seek 60 seconds |
 | `X` | Quality, playback speed and subtitles |
+| `ZR` | Open chapters. Select with the D-pad, jump with A or close with B |
 | `Y` | Pin or unpin playback information |
 
 On progressive and UMP streams you can only seek inside the part that has already
 been downloaded; the OSD progress bar shows that range and the reachable limit.
+
+### Playback preferences and updates
+
+- Disable feed autoplay in Settings to stop after one video. Videos you explicitly queue still play in order. The queue lasts until you exit the app.
+- Volume leveling reduces loud videos using YouTube metadata when available. It never boosts quiet tracks.
+- SponsorBlock is off by default. Enabling it sends a short hash prefix of each video ID to [SponsorBlock](https://sponsor.ajay.app/) to look up sponsor segments. Skips respect the available seek range.
+- Under Settings, choose **Check for updates** and select stable releases or include betas. Confirm installation and restart the app when prompted. The updater requires the filename `switch_newpipe.nro` under `sdmc:/switch/` and retains a `.bak` copy. It checks HTTPS, the GitHub asset digest and SHA256SUMS.txt. Releases are not independently signed.
 
 ## Login (Optional)
 

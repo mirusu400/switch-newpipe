@@ -22,6 +22,10 @@
             <brls:SelectorCell id="settings/startup_tab"/>
             <brls:SelectorCell id="settings/home_kiosk"/>
             <brls:BooleanCell id="settings/hide_shorts"/>
+            <brls:BooleanCell id="settings/autoplay"/>
+            <brls:BooleanCell id="settings/normalize_volume"/>
+            <brls:BooleanCell id="settings/sponsorblock"/>
+            <brls:DetailCell id="settings/updates"/>
             <brls:DetailCell id="settings/session"/>
             <brls:DetailCell id="settings/storage"/>
         </brls:Box>

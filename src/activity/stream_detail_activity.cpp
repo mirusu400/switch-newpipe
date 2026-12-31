@@ -148,17 +148,7 @@ void StreamDetailActivity::playStream() {
 }
 
 void StreamDetailActivity::openChannelFeed() {
-    auto feed = this->service_.get_channel_feed(this->item_);
-    if (!feed.has_value()) {
-        brls::Application::notify(
-            this->service_.error_message().empty() ? newpipe::tr("detail/channel_load_failed")
-                                                   : this->service_.error_message());
-        return;
-    }
-
-    // Keep the detail screen underneath so Back returns to it.
-    if (!item_.channel_name.empty()) feed->kiosk.title = item_.channel_name;
-    brls::Application::pushActivity(new MainActivity(std::move(*feed)));
+    brls::Application::pushActivity(new MainActivity(item_));
 }
 
 void StreamDetailActivity::openRelatedFeed() {

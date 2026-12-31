@@ -21,6 +21,7 @@ public:
               brls::Style style, brls::FrameContext* ctx) override;
     brls::View* hitTest(brls::Point point) override;
     brls::View* getDefaultFocus() override;
+    void loadChannel(newpipe::StreamItem item);
     void showChannel(newpipe::HomeFeed feed);
     void onShow() override;
     void onHide() override;

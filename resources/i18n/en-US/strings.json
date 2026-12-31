@@ -125,7 +125,29 @@
     "favorites_cleared": "Cleared favorites",
     "history_cleared": "Cleared history"
   },
+  "queue": {
+    "menu": "Actions",
+    "title": "Play queue",
+    "empty": "Your queue is empty. Press ZR on a video to add it.",
+    "next": "Play next",
+    "add": "Add to queue",
+    "added": "Added to queue",
+    "first": "First in queue",
+    "remove": "Remove from queue",
+    "up": "Move up",
+    "down": "Move down",
+    "clear": "Clear queue",
+    "confirm": "Remove all videos from the queue?",
+    "cleared": "Queue cleared",
+    "removed": "Removed from queue",
+    "play_all": "Play queue",
+    "loading": "Loading channel…"
+  },
   "settings": {
+    "autoplay": "Autoplay next video in feed",
+    "normalize_volume": "Reduce loud videos",
+    "sponsorblock": "Skip sponsor segments with SponsorBlock",
+    "updates": "Check for updates",
     "reset_action": "Defaults",
     "reset_failed": "Failed to reset settings",
     "reset_done": "Restored default settings",
@@ -244,6 +266,11 @@
       "volume": "VOL"
     },
     "ui": {
+      "chapters": "Chapters",
+      "chapters_loading": "Loading chapters…",
+      "chapters_empty": "No chapters available",
+      "chapters_hint": "Up/down Select   Left/right Page   A Jump   B Close",
+      "sponsor_skipped": "Sponsor segment skipped",
       "settings": "Playback settings",
       "auto": "Auto",
       "quality": "Quality",
@@ -261,7 +288,7 @@
       "next": "Up next in {}s",
       "next_hint": "A  Play now      B  Cancel"
     },
-    "osd_controls": "A  Pause     B  Exit     X  Settings     Y  Pin     Left/Right  Seek     L/R  60s     Up/Down  Volume",
+    "osd_controls": "A Pause    B Exit    X Settings    Y Pin    ZR Chapters    Left/right Seek    L/R 60s    Up/down Volume",
     "osd": {
       "auto": "OSD AUTO",
       "locked": "OSD LOCKED",

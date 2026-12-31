@@ -15,6 +15,7 @@
 #include "newpipe/runtime.hpp"
 #include "newpipe/settings_store.hpp"
 #if defined(__SWITCH__)
+#include "newpipe/updater.hpp"
 #include "newpipe/switch_player.hpp"
 #endif
 #include "tab/home_tab.hpp"
@@ -117,8 +118,9 @@ bool run_borealis_ui() {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    (void) argc;
-    (void) argv;
+#ifdef __SWITCH__
+    newpipe::set_update_path(argc > 0 ? argv[0] : nullptr);
+#endif
 
     newpipe::init_log();
     newpipe::log_line("main: start");

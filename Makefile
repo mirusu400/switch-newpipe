@@ -58,7 +58,7 @@ clean-host:
 test-playback: $(HOST_BUILD_DIR)/playback_test
 	$(HOST_BUILD_DIR)/playback_test
 
-$(HOST_BUILD_DIR)/playback_test: tests/playback_test.cpp src/common/runtime.cpp src/common/library_store.cpp src/common/log.cpp \
+$(HOST_BUILD_DIR)/playback_test: tests/playback_test.cpp src/common/runtime.cpp src/common/settings_store.cpp include/newpipe/play_queue.hpp src/common/library_store.cpp src/common/log.cpp \
 		include/newpipe/switch_player.hpp include/newpipe/playback_helper.hpp include/newpipe/library_store.hpp \
 		include/newpipe/models.hpp include/newpipe/runtime.hpp
 	mkdir -p $(HOST_BUILD_DIR)
@@ -78,3 +78,18 @@ test-controls: $(HOST_BUILD_DIR)/playback_controls_test
 $(HOST_BUILD_DIR)/playback_controls_test: tests/playback_controls_test.cpp include/newpipe/playback_controls.hpp include/newpipe/player_options.hpp
 	mkdir -p $(HOST_BUILD_DIR)
 	$(HOST_CXX) $(HOST_CXXFLAGS) $< -o $@
+
+.PHONY: test-segments test-updater
+test-segments: $(HOST_BUILD_DIR)/segments_test
+	$<
+
+test-updater: $(HOST_BUILD_DIR)/updater_test
+	$<
+
+$(HOST_BUILD_DIR)/segments_test: tests/segments_test.cpp src/common/segments.cpp include/newpipe/segments.hpp
+	mkdir -p $(HOST_BUILD_DIR)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $(filter %.cpp,$^) -o $@ -lcrypto
+
+$(HOST_BUILD_DIR)/updater_test: tests/updater_test.cpp src/common/updater.cpp include/newpipe/updater.hpp
+	mkdir -p $(HOST_BUILD_DIR)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $(filter %.cpp,$^) -o $@ -lcrypto

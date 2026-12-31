@@ -32,6 +32,7 @@ void test_playback_options() {
     fixture.android = R"({
         "streamingData":{"formats":[{"itag":18,"height":360,"mimeType":"video/mp4",
             "qualityLabel":"360p","url":"https://example.org/360.mp4"}]},
+        "playerConfig":{"audioConfig":{"loudnessDb":3.0}},
         "storyboards":{"playerStoryboardSpecRenderer":{"spec":"fixture-spec"}},
         "captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[
             {"baseUrl":"https://www.youtube.com/api/timedtext?v=abc&fmt=srv3&lang=ko",
@@ -44,8 +45,8 @@ void test_playback_options() {
         ]}}
     })";
     fixture.manifest = "#EXTM3U\n"
-        "#EXT-X-STREAM-INF:BANDWIDTH=3000,RESOLUTION=1280x720\nhd.m3u8\n"
-        "#EXT-X-STREAM-INF:BANDWIDTH=5000,RESOLUTION=1920x1080\nfull.m3u8\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=3000,YT-EXT-ABSOLUTE-LOUDNESS=-18,RESOLUTION=1280x720\nhd.m3u8\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=5000,YT-EXT-ABSOLUTE-LOUDNESS=-8.5,RESOLUTION=1920x1080\nfull.m3u8\n"
         "#EXT-X-STREAM-INF:BANDWIDTH=6000,RESOLUTION=1920x1080\nother.m3u8\n";
     YouTubeResolver resolver(&fixture);
     auto play = [&](PlaybackQualityMode mode) {
@@ -62,6 +63,9 @@ void test_playback_options() {
         return *result;
     };
     auto full = play(PlaybackQualityMode::HD_1080);
+    assert(full.loudness_excess_db == 5.5);
+    assert(play(PlaybackQualityMode::HD_720).loudness_excess_db == 0.0);
+    assert(play(PlaybackQualityMode::LOW_320).loudness_excess_db == 3.0);
     assert((full.available_heights == std::vector<int>{1080,720,360}));
     assert(full.hls_video_url == "https://example.org/master/full.m3u8");
     assert(play(PlaybackQualityMode::HD_720).hls_video_url == "https://example.org/master/hd.m3u8");

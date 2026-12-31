@@ -1,4 +1,6 @@
 #include "newpipe/runtime.hpp"
+#include "newpipe/play_queue.hpp"
+#include "newpipe/settings_store.hpp"
 #include "newpipe/library_store.hpp"
 #include "newpipe/log.hpp"
 #include "newpipe/playback_helper.hpp"
@@ -59,6 +61,16 @@ std::optional<PlaybackRequest> build_playback_request(
 
     const auto& history = detail ? detail->item : item;
     if (item.is_live || history.is_live) return request;
+    // Manual choices replace implicit recommendations, including when
+    // autoplay is disabled. Playing an item now keeps the rest in order.
+    const auto& manual = PlayQueue::instance().items();
+    if (!manual.empty() || !SettingsStore::instance().settings().autoplay) {
+        auto queue = std::make_shared<std::vector<StreamItem>>();
+        for (const auto& entry : manual)
+            if (entry.url != item.url && entry.url != history.url) queue->push_back(entry);
+        prepare_playback(request, history, std::move(queue), 0);
+        return request;
+    }
     const auto& list = feed.empty() && detail ? detail->related_items : feed;
     auto start = list.begin();
     if (!feed.empty()) {
@@ -74,7 +86,7 @@ std::optional<PlaybackRequest> build_playback_request(
     auto queue = std::make_shared<std::vector<StreamItem>>();
     std::unordered_set<std::string> seen{item.url, history.url};
     for (auto it = start; it != list.end(); ++it) {
-        if (it->is_live || it->url.empty() || it->title.find_first_not_of(" \t\n\r") == std::string::npos
+        if (!PlayQueue::eligible(*it)
             || !seen.insert(it->url).second)
             continue;
         queue->push_back(*it);
@@ -92,6 +104,8 @@ std::optional<PlaybackRequest> take_pending_playback() {
     std::lock_guard<std::mutex> lock(g_runtime_mutex);
     std::optional<PlaybackRequest> request = std::move(g_pending_playback);
     g_pending_playback.reset();
+    // Building or cancelling a request must not advance the manual queue.
+    if (request) PlayQueue::instance().remove(request->url);
     return request;
 }
 

@@ -178,6 +178,26 @@ void HomeTab::draw(NVGcontext* vg, float x, float y, float w, float h,
     nvgRestore(vg);
 }
 
+void HomeTab::loadChannel(newpipe::StreamItem item) {
+    cancelLoad();
+    loadingText_ = newpipe::tr("queue/loading");
+    scheduledLoad_ = std::make_shared<int>(0);
+    std::weak_ptr<int> pending = scheduledLoad_;
+    brls::async([this, pending, item = std::move(item)] {
+        if (pending.expired()) return;
+        auto feed = newpipe::YouTubeCatalogService().get_channel_feed(item);
+        if (feed && !item.channel_name.empty()) feed->kiosk.title = item.channel_name;
+        brls::sync([this, pending, feed = std::move(feed)]() mutable {
+            if (pending.expired()) return;
+            if (feed) showChannel(std::move(*feed));
+            else {
+                cancelLoad();
+                statusLabel->setText(newpipe::tr("detail/channel_load_failed"));
+            }
+        });
+    });
+}
+
 void HomeTab::showChannel(newpipe::HomeFeed feed) {
     cancelLoad();
     displayedFeed_ = "channel";
