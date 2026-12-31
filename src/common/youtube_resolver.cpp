@@ -576,6 +576,7 @@ std::optional<MediaEntry> pick_preferred_media_entry(
 }
 
 struct SelectedHlsPlayback {
+    bool direct = false;
     std::string video_url;
     std::string audio_url;
     std::string audio_language;
@@ -615,7 +616,8 @@ std::optional<SelectedHlsPlayback> pick_preferred_hls_playback(
             entry.name = extract_attribute(current, "NAME");
             entry.language = extract_attribute(current, "LANGUAGE");
             entry.content_id = extract_attribute(current, "YT-EXT-AUDIO-CONTENT-ID");
-            entry.uri = absolutize_url(manifest_url, extract_attribute(current, "URI"));
+            const auto uri = extract_attribute(current, "URI");
+            if (!uri.empty()) entry.uri = absolutize_url(manifest_url, uri);
             entry.raw_line = current;
             entry.is_default = parse_yes_no_attribute(current, "DEFAULT");
             entry.auto_select = parse_yes_no_attribute(current, "AUTOSELECT");
@@ -639,10 +641,12 @@ std::optional<SelectedHlsPlayback> pick_preferred_hls_playback(
             selected_bitrate = extract_int_attribute(current, "BANDWIDTH");
         };
 
+        // Some masters declare the audio renditions after the video variants.
+        if (best_under_height == preferred_height) continue;
         if (height == preferred_height) {
             choose_candidate();
             best_under_height = preferred_height;
-            break;
+            continue;
         }
 
         if (height > 0 && height < preferred_height) {
@@ -675,6 +679,18 @@ std::optional<SelectedHlsPlayback> pick_preferred_hls_playback(
             result.audio_language = selected_audio_entry->language;
         }
     }
+    // Keep the selected rendition only. Otherwise FFmpeg fetches the master
+    // again and can open every resolution and language before the first frame.
+    auto safe_uri = [](const std::string& url) {
+        return url.rfind("https://", 0) == 0 && url.find_first_of("\r\n\"") == std::string::npos;
+    };
+    if (!safe_uri(selected_uri) || selected_bitrate <= 0 ||
+        manifest_body.find("#EXT-X-SESSION-KEY:") != std::string::npos ||
+        manifest_body.find("#EXT-X-DEFINE:") != std::string::npos)
+        return result;
+    if (!selected_audio_group.empty() && !selected_audio_entry) return result;
+    if (!result.audio_url.empty() && !safe_uri(result.audio_url)) return result;
+    result.direct = true;
     return result;
 }
 
@@ -734,6 +750,13 @@ std::optional<ResolvedPlayback> resolve_visionos_hls_playback(
 
     ResolvedPlayback result;
     result.stream_url = hls_manifest_url;
+    const auto details = root->find("videoDetails");
+    result.is_live = details != root->end() && details->is_object()
+        && details->contains("isLive") && details->at("isLive") == true;
+    if (selected_playback->direct && !result.is_live) {
+        result.hls_video_url = selected_playback->video_url;
+        result.hls_audio_url = selected_playback->audio_url;
+    }
     result.referer = "https://www.youtube.com/watch?v=" + video_id;
     result.http_header_fields = kYoutubeOriginHeader;
     result.hls_bitrate = selected_playback->bitrate;

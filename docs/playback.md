@@ -37,13 +37,13 @@
 ### 2. YouTube URL
 
 - Android `youtubei/v1/player`로 기본 playable format 조회
-- 720p adaptive가 있으면 iOS HLS manifest 확보 시도
+- HD 모드는 720p 또는 1080p를 목표로 HLS 마스터 목록을 조회한다.
 - 현재 최신 코드 기준 우선순위
-  1. 원본 720p HLS manifest direct 재생 (throttle 면역, mpv가 세그먼트 단위 fetch)
+  1. 일반 영상은 선택된 해상도의 미디어 목록을 mpv에 직접 전달한다. 오디오가 분리된 경우 선택한 언어의 목록을 libmpv의 `audio-files` 배열로 함께 연다. 라이브 및 트랙 선택이 불확실한 경우에는 마스터 목록을 유지한다.
   2. HLS가 없으면 tokenless Android VR 720p AVC/AAC direct URL을 UMP로 재생
   3. Android VR/UMP가 실패하면 progressive `itag18`(`ratebypass=yes`, 360p)
-  - `hls-bitrate=max` 적용
-  - 첫 프레임 전 실패 시 fallback stream으로 자동 전환
+  - 마스터 목록을 열 때 선택한 비트레이트와 오디오 언어를 mpv에 지정한다.
+  - 대체 스트림이 있으면 일반 HD HLS의 파일 로드 대기 한도는 12초다. 그 밖의 경로는 기존 30초를 유지한다. 이 시간은 URL 해석 완료 후 mpv의 파일 열기 요청부터 계산한다.
 
 > **YouTube 스트림 차단 주의 (2026-06 이후):** `ratebypass=yes`가 없는
 > `c=ANDROID` googlevideo `videoplayback` URL(=720p adaptive)은 초기 버스트

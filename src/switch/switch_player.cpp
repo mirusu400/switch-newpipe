@@ -14,6 +14,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unistd.h>
 #include <utility>
@@ -461,12 +462,14 @@ public:
             return false;
         }
 
+        log_startup("sdl-ready");
         start_prepare();
         if (!wait_for_prepare(error)) {
             logf("player: prepare failed error=%s", error.c_str());
             return false;
         }
 
+        log_startup("stream-ready");
         if (!init_mpv(error)) {
             logf("player: init_mpv failed error=%s", error.c_str());
             return false;
@@ -484,12 +487,20 @@ public:
         player_input_ready_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
         mpv_events_pending_.store(true);
         loop();
+        if (seek_errors_ || log_overflows_)
+            logf("player: cache seek failures=%zu mpv log overflows=%zu", seek_errors_, log_overflows_);
         error = terminal_error_;
         logf("player: run end ok=%d", terminal_error_.empty() ? 1 : 0);
         return terminal_error_.empty();
     }
 
 private:
+    void log_startup(const char* phase) const {
+        auto elapsed = std::chrono::steady_clock::now() - startup_begin_;
+        logf("player: startup phase=%s ms=%lld", phase,
+             static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+    }
+
     static void* get_proc_address(void*, const char* name) {
         return SDL_GL_GetProcAddress(name);
     }
@@ -985,6 +996,8 @@ private:
         active_quality_label_ = resolved->quality_label;
         active_audio_language_ = resolved->audio_language;
         active_hls_bitrate_ = resolved->hls_bitrate;
+        hls_video_url_ = resolved->hls_video_url;
+        hls_audio_url_ = resolved->hls_audio_url;
         active_external_audio_url_ = resolved->external_audio_url;
         fallback_url_ = resolved->fallback_stream_url;
         fallback_referer_ = resolved->fallback_referer;
@@ -1005,9 +1018,6 @@ private:
                 return false;
             }
             active_url_ = active_local_media_path_;
-            logf("player: wrote local playlist path=%s bytes=%zu",
-                 active_local_media_path_.c_str(),
-                 resolved->playlist_body.size());
         }
 
         std::string detail = active_quality_label_.empty()
@@ -1017,7 +1027,7 @@ private:
             detail += " " + newpipe::tr("player/status/live");
         }
         set_loading_status(newpipe::tr("player/loading/opening_media_stream"), detail);
-        logf("player: resolved youtube url=%s hls_bitrate=%d", active_url_.c_str(), active_hls_bitrate_);
+        logf("player: resolved youtube hls_bitrate=%d", active_hls_bitrate_);
         if (!start_stream_bridge_if_needed(error)) {
             return false;
         }
@@ -1842,13 +1852,12 @@ private:
 
     bool wait_for_prepare(std::string& error) {
         int phase = 0;
-        const Uint32 started_at = SDL_GetTicks();
 
-        while (!prepare_done_.load() || SDL_GetTicks() - started_at < 250) {
+        while (!prepare_done_.load()) {
             render_loading_screen(phase);
             phase = (phase + 1) % 12;
             SDL_PumpEvents();
-            SDL_Delay(50);
+            SDL_Delay(16);
         }
 
         if (prepare_thread_.joinable()) {
@@ -1940,6 +1949,23 @@ private:
         }
         const bool is_hls = contains_case_insensitive(active_quality_label_, "hls");
         if (is_hls) {
+            if (!hls_audio_url_.empty()) {
+                // libmpv takes a path list, not the CLI append action. A node
+                // array preserves the colon in https:// as part of one URL.
+                mpv_node audio{};
+                audio.format = MPV_FORMAT_STRING;
+                audio.u.string = hls_audio_url_.data();
+                mpv_node_list tracks{1, &audio, nullptr};
+                mpv_node files{};
+                files.format = MPV_FORMAT_NODE_ARRAY;
+                files.u.list = &tracks;
+                int rc = mpv_set_option(mpv_, "audio-files", MPV_FORMAT_NODE, &files);
+                if (rc < 0) {
+                    hls_video_url_.clear();
+                    hls_audio_url_.clear();
+                    logf("player: using HLS master for external audio error=%s", mpv_error_string(rc));
+                }
+            }
             const std::string hls_bitrate = active_hls_bitrate_ > 0
                 ? std::to_string(active_hls_bitrate_)
                 : std::string("max");
@@ -2021,8 +2047,11 @@ private:
     }
 
     bool load_file(std::string& error) {
-        const std::string playback_url = use_stream_bridge_ ? std::string(kProtocolPrefix) + "playback" : active_url_;
-        logf("player: loadfile url=%s", playback_url.c_str());
+        const std::string playback_url = use_stream_bridge_ ? std::string(kProtocolPrefix) + "playback"
+            : hls_video_url_.empty() ? active_url_ : hls_video_url_;
+        if (!hls_video_url_.empty())
+            logf("player: HLS selected rendition external_audio=%d", int(!hls_audio_url_.empty()));
+        log_startup("loadfile");
         const char* command[] = {"loadfile", playback_url.c_str(), nullptr};
         if (mpv_command(mpv_, command) < 0) {
             error = "mpv loadfile failed";
@@ -2124,6 +2153,8 @@ private:
         }
 
         active_url_ = fallback_url_;
+        hls_video_url_.clear();
+        hls_audio_url_.clear();
         active_referer_ = fallback_referer_;
         active_http_header_fields_ = fallback_http_header_fields_;
         active_quality_label_ = fallback_quality_label_;
@@ -2206,7 +2237,8 @@ private:
 
             if (!first_frame_rendered_) {
                 if (!file_loaded_ && !fallback_attempted_ && !fallback_url_.empty()
-                    && std::chrono::steady_clock::now() - load_started_at_ > std::chrono::seconds(30)) {
+                    && std::chrono::steady_clock::now() - load_started_at_
+                        > std::chrono::seconds(!active_is_live_ && active_hls_bitrate_ > 0 ? 12 : 30)) {
                     std::string fallback_error;
                     log_line("player: load timeout before file-loaded, attempting fallback");
                     if (retry_with_fallback(fallback_error)) {
@@ -2224,6 +2256,11 @@ private:
                 if (frame_ready) {
                     render_frame();
                     first_frame_rendered_ = true;
+                    log_startup("first-frame");
+                    if (!hls_video_url_.empty()) {
+                        logf("player: HLS video=%sx%s audio=%s", get_mpv_property_text("width").c_str(),
+                             get_mpv_property_text("height").c_str(), get_mpv_property_text("audio-codec-name").c_str());
+                    }
                     refresh_osd_snapshot(true);
                     show_osd_message(newpipe::tr("player/osd/playback_ready"), 3500);
                     force_redraw = paused;
@@ -2601,6 +2638,13 @@ private:
             if (event->event_id == MPV_EVENT_LOG_MESSAGE) {
                 const auto* message = static_cast<mpv_event_log_message*>(event->data);
                 if (message && message->prefix && message->level && message->text) {
+                    // Cache probes outside the downloaded range can produce
+                    // thousands of identical errors. Avoid flushing each to SD.
+                    if (std::string_view(message->prefix) == "stream_callback"
+                        && std::string_view(message->text).find("Seek failed") != std::string_view::npos
+                        && ++seek_errors_ > 1) continue;
+                    if (std::string_view(message->prefix) == "overflow"
+                        && ++log_overflows_ > 1) continue;
                     std::string text = message->text;
                     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
                         text.pop_back();
@@ -2623,6 +2667,7 @@ private:
 
             if (event->event_id == MPV_EVENT_FILE_LOADED) {
                 file_loaded_ = true;
+                log_startup("file-loaded");
                 maybe_attach_external_audio();
                 log_line("player: mpv file-loaded event");
                 std::string detail = active_quality_label_.empty()
@@ -2763,6 +2808,8 @@ private:
     std::string active_quality_label_;
     std::string active_audio_language_;
     int active_hls_bitrate_ = 0;
+    std::string hls_video_url_;
+    std::string hls_audio_url_;
     std::string active_external_audio_url_;
     std::string active_external_audio_local_path_;
     bool pending_external_audio_attach_ = false;
@@ -2815,6 +2862,9 @@ private:
     std::string loading_title_;
     std::string loading_detail_;
     std::chrono::steady_clock::time_point last_progress_update_{};
+    const std::chrono::steady_clock::time_point startup_begin_ = std::chrono::steady_clock::now();
+    size_t seek_errors_ = 0;
+    size_t log_overflows_ = 0;
     std::chrono::steady_clock::time_point load_started_at_{};
     std::chrono::steady_clock::time_point osd_visible_until_{};
     std::chrono::steady_clock::time_point last_osd_refresh_{};

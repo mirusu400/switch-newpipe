@@ -1,5 +1,11 @@
 # Testing Checklist
 
+## HD 재생 시작
+
+- `make host test-hls test-ump`로 고정된 HLS 샘플에서 해상도 선택, 원본 오디오, 상대 주소 처리, 라이브 및 세션 키가 포함된 마스터 목록 보존을 확인한다.
+- 실기에서 같은 영상을 1080p와 720p로 열고 `player: startup`의 `stream-ready`, `loadfile`, `file-loaded`, `first-frame` 시간을 비교한다. 플레이어 생성부터의 누적 시간이며 앱 화면을 닫는 시간은 포함하지 않는다.
+- `player: HLS video=`의 실제 해상도와 오디오 코덱을 확인한다. 원본 언어, 음성 동기화, 1분 이상 연속 재생과 탐색을 확인한다. 첫 프레임 이후 403으로 멈추는 경우는 시작 시간과 분리해 기록한다.
+
 ## 로컬 에뮬레이터
 
 Ryujinx에서 `cmake-build-switch/switch_newpipe.nro`를 연다. 가상 SD 카드의 `switch` 디렉터리가 있어야 로그를 기록한다. Windows 기본 경로는 `%APPDATA%\Ryujinx\sdcard\switch`다. 설정의 language를 en-US, startup_tab을 subscriptions로 두면 영어 사이드바를 바로 확인할 수 있다. 로그에서 `main: enter mainLoop`를 확인한다. Ryujinx 1.3.1에서는 예외 처리 중 Unknown MRS가 발생할 수 있어 기본 언어 번역 조회 시 예외를 피한다.

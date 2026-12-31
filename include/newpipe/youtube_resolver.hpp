@@ -28,6 +28,9 @@ struct ResolvedPlayback {
     std::string quality_label;
     std::string audio_language;
     int hls_bitrate = 0;
+    // Optional VOD renditions. stream_url remains the original HLS master.
+    std::string hls_video_url;
+    std::string hls_audio_url;
     std::string playlist_body;
     std::string external_audio_url;
     std::string external_audio_playlist_body;
