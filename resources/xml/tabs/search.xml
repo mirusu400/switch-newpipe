@@ -22,6 +22,7 @@
         visibility="gone" />
 
     <brls:ScrollingFrame
+        scrollingBehavior="centered"
         id="search/scroll"
         width="auto"
         grow="1.0">

@@ -1,4 +1,5 @@
 #include "tab/subscriptions_tab.hpp"
+#include "view/grid_row.hpp"
 #include "newpipe/i18n.hpp"
 #include "newpipe/auth_store.hpp"
 #include "newpipe/log.hpp"
@@ -219,7 +220,7 @@ void SubscriptionsTab::showChannels(const std::string& restoreId) {
     size_t index = 0;
     for (const auto& channel : google_->channels) {
         if (index++ % 3 == 0) {
-            row = new brls::Box(brls::Axis::ROW);
+            row = new newpipe::GridRow();
             row->setMarginBottom(12);
             gridBox->addView(row);
         }

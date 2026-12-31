@@ -320,7 +320,7 @@ void SettingsTab::openSessionInfo() {
     }
 
     auto* dialog = new brls::Dialog(body);
-    dialog->addButton(newpipe::tr("common/close"), [dialog]() { dialog->close(); });
+    dialog->addButton(newpipe::tr("common/close"), [] {});
     dialog->setCancelable(true);
     dialog->open();
 }
@@ -334,7 +334,7 @@ void SettingsTab::openStorageInfo() {
         newpipe::default_library_store_path());
 
     auto* dialog = new brls::Dialog(body);
-    dialog->addButton(newpipe::tr("common/close"), [dialog]() { dialog->close(); });
+    dialog->addButton(newpipe::tr("common/close"), [] {});
     dialog->setCancelable(true);
     dialog->open();
 }

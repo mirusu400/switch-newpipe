@@ -32,6 +32,7 @@
         visibility="gone" />
 
     <brls:ScrollingFrame
+        scrollingBehavior="centered"
         id="library/scroll"
         width="auto"
         grow="1.0">

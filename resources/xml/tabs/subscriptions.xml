@@ -27,6 +27,7 @@
         marginBottom="12" />
 
     <brls:ScrollingFrame
+        scrollingBehavior="centered"
         id="subscriptions/scroll"
         width="auto"
         grow="1.0">

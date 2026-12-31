@@ -90,7 +90,7 @@ bool run_borealis_ui() {
         brls::sync([playback_error]() {
             auto* dialog =
                 new brls::Dialog(newpipe::tr("app/playback_failed", playback_error));
-            dialog->addButton(newpipe::tr("hints/ok"), [dialog]() { dialog->close(); });
+            dialog->addButton(newpipe::tr("hints/ok"), [] {});
             dialog->setCancelable(true);
             dialog->open();
         });

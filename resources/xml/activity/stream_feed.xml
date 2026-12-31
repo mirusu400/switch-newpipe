@@ -28,6 +28,7 @@
             marginBottom="12" />
 
         <brls:ScrollingFrame
+            scrollingBehavior="centered"
             id="feed/scroll"
             width="auto"
             grow="1.0">

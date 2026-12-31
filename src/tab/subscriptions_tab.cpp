@@ -200,9 +200,9 @@ void SubscriptionsTab::openSessionDialog() {
         body = newpipe::tr("subscriptions/session_dialog/signed_out", newpipe::default_auth_import_path());
     }
 
+    // Borealis dismisses the dialog before invoking a button callback.
     auto* dialog = new brls::Dialog(body);
-    dialog->addButton(newpipe::tr("subscriptions/session_dialog/load_file"), [this, dialog]() {
-        dialog->close();
+    dialog->addButton(newpipe::tr("subscriptions/session_dialog/load_file"), [this]() {
         std::string error;
         if (this->service_.import_auth_session_from_file({}, &error)) {
             brls::Application::notify(newpipe::tr("subscriptions/session_dialog/load_file_done"));
@@ -212,8 +212,7 @@ void SubscriptionsTab::openSessionDialog() {
         }
         this->refresh();
     });
-    dialog->addButton(newpipe::tr("subscriptions/session_dialog/input_cookie"), [this, dialog]() {
-        dialog->close();
+    dialog->addButton(newpipe::tr("subscriptions/session_dialog/input_cookie"), [this]() {
         brls::Application::getImeManager()->openForText(
             [this](const std::string& text) { this->handleManualCookieInput(text); },
             newpipe::tr("subscriptions/session_dialog/ime_title"),
@@ -222,8 +221,7 @@ void SubscriptionsTab::openSessionDialog() {
             "");
     });
     if (this->service_.has_auth_session()) {
-        dialog->addButton(newpipe::tr("subscriptions/session_dialog/logout"), [this, dialog]() {
-            dialog->close();
+        dialog->addButton(newpipe::tr("subscriptions/session_dialog/logout"), [this]() {
             std::string error;
             if (this->service_.clear_auth_session(&error)) {
                 brls::Application::notify(newpipe::tr("subscriptions/session_dialog/logout_done"));
@@ -233,8 +231,10 @@ void SubscriptionsTab::openSessionDialog() {
             }
             this->refresh();
         });
+    } else {
+        // Dialog supports three buttons. With a saved session B cancels.
+        dialog->addButton(newpipe::tr("common/close"), [] {});
     }
-    dialog->addButton(newpipe::tr("common/close"), [dialog]() { dialog->close(); });
     dialog->setCancelable(true);
     dialog->open();
 }

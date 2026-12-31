@@ -177,17 +177,15 @@ void StreamDetailActivity::openExtrasMenu() {
     auto* dialog = new brls::Dialog(newpipe::tr("detail/extras_title"));
 
     if (this->item_.url.find("list=") != std::string::npos) {
-        dialog->addButton(newpipe::tr("detail/playlist_action"), [this, dialog]() {
-            dialog->close();
+        dialog->addButton(newpipe::tr("detail/playlist_action"), [this]() {
             this->openPlaylistFeed();
         });
     }
 
-    dialog->addButton(newpipe::tr("detail/comments_action"), [this, dialog]() {
-        dialog->close();
+    dialog->addButton(newpipe::tr("detail/comments_action"), [this]() {
         this->openComments();
     });
-    dialog->addButton(newpipe::tr("common/close"), [dialog]() { dialog->close(); });
+    dialog->addButton(newpipe::tr("common/close"), [] {});
     dialog->setCancelable(true);
     dialog->open();
 }

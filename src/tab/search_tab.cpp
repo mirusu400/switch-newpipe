@@ -6,12 +6,8 @@
 #include "newpipe/log.hpp"
 #include "newpipe/playback_helper.hpp"
 #include "newpipe/runtime.hpp"
-#include "view/stream_card.hpp"
+#include "view/video_grid.hpp"
 #include "view/tab_focus.hpp"
-
-namespace {
-constexpr size_t kGridColumns = 4;
-}
 
 SearchTab::SearchTab() : service_() {
     this->inflateFromXMLRes("xml/tabs/search.xml");
@@ -103,28 +99,10 @@ void SearchTab::buildGrid() {
     newpipe::logf("search: buildGrid items=%zu", items_.size());
     newpipe::release_grid_focus(this, gridBox);
     gridBox->clearViews();
-    for (size_t i = 0; i < items_.size(); i += kGridColumns) {
-        auto* row = new brls::Box(brls::Axis::ROW);
-        row->setMarginBottom(8);
-
-        for (size_t j = i; j < i + kGridColumns && j < items_.size(); j++) {
-            auto* card = new StreamCard();
-            card->setData(items_[j]);
-            const size_t idx = j;
-            card->registerClickAction([this, idx](brls::View*) {
-                playStream(items_[idx]);
-                return true;
-            });
-            card->registerAction(newpipe::tr("common/info"), brls::ControllerButton::BUTTON_Y, [this, idx](brls::View*) {
-                openStream(items_[idx]);
-                return true;
-            });
-            card->addGestureRecognizer(new brls::TapGestureRecognizer(card));
-            row->addView(card);
-        }
-
-        gridBox->addView(row);
-    }
+    newpipe::append_video_rows(gridBox, items_,
+        [this](size_t idx) { playStream(items_[idx]); },
+        [this](size_t idx) { openStream(items_[idx]); },
+        newpipe::VideoRows::All);
 }
 
 bool SearchTab::allowInitialInput() const {
